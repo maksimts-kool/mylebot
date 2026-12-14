@@ -1,4 +1,5 @@
 import type { Config } from "../../core/config.js";
+import { normalizeTaigaTags } from "./domain/mapping.js";
 
 export class TaigaApiError extends Error {
   constructor(readonly status: number, readonly endpoint: string, readonly detail?: string) {
@@ -16,6 +17,8 @@ export type TaigaStory = {
   statusName: string | null;
   tags: string[];
 };
+export type TaigaStoryDetail = TaigaStory & { description: string; ownerName: string | null };
+export type TaigaComment = { id: string; body: string; authorName: string; createdAt: Date };
 export type TaigaEpic = {
   id: number;
   ref: number;
@@ -33,16 +36,6 @@ export type CreateUserStoryInput = {
 
 const REQUEST_TIMEOUT_MS = 10_000;
 const STATUS_CACHE_MS = 10 * 60 * 1000;
-
-function tagNames(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return [];
-  // Taiga returns tags as [name, colour] pairs but accepts plain strings.
-  return raw.flatMap((tag) => {
-    if (typeof tag === "string") return [tag];
-    if (Array.isArray(tag) && typeof tag[0] === "string") return [tag[0]];
-    return [];
-  });
-}
 
 /**
  * Minimal Taiga REST client.
@@ -179,6 +172,24 @@ export class TaigaClient {
     return this.toStory(created);
   }
 
+  async getUserStory(storyId: number): Promise<TaigaStoryDetail> {
+    const raw = await this.request<Record<string, unknown>>("GET", `/userstories/${storyId}`);
+    const owner = raw["owner_extra_info"] as { full_name_display?: string; username?: string } | null | undefined;
+    return {
+      ...this.toStory(raw),
+      description: typeof raw["description"] === "string" ? raw["description"] : "",
+      ownerName: owner?.full_name_display || owner?.username || null,
+    };
+  }
+
+  /** The story's visible comments, oldest first. */
+  async listUserStoryComments(storyId: number): Promise<TaigaComment[]> {
+    const raw = await this.list<Record<string, unknown>>(`/history/userstory/${storyId}?type=comment`);
+    return raw
+      .flatMap((entry) => this.toComment(entry))
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  }
+
   async deleteUserStory(storyId: number): Promise<void> {
     await this.request<void>("DELETE", `/userstories/${storyId}`);
   }
@@ -212,8 +223,22 @@ export class TaigaClient {
       subject: typeof raw["subject"] === "string" ? raw["subject"] : "",
       statusId: typeof status === "number" ? status : null,
       statusName,
-      tags: tagNames(raw["tags"]),
+      tags: normalizeTaigaTags(raw["tags"]),
     };
+  }
+
+  private toComment(raw: Record<string, unknown>): TaigaComment[] {
+    const id = raw["id"];
+    const body = typeof raw["comment"] === "string" ? raw["comment"].trim() : "";
+    if (raw["delete_comment_date"] || raw["is_hidden"] === true || typeof id !== "string" || !id || !body) return [];
+    const user = raw["user"] as { name?: string; full_name?: string; username?: string } | null | undefined;
+    const createdAt = new Date(String(raw["created_at"]));
+    return [{
+      id,
+      body,
+      authorName: user?.name || user?.full_name || user?.username || "Taiga",
+      createdAt: Number.isNaN(createdAt.getTime()) ? new Date(0) : createdAt,
+    }];
   }
 
   private toEpic(raw: Record<string, unknown>): TaigaEpic {

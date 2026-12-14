@@ -4,20 +4,22 @@ import type { TaigaSettings } from "./service/settings.js";
 /**
  * The contract between the two halves of the Taiga integration. The server
  * half talks to Taiga, keeps the card rows and decides every post's board
- * state; the bot half reads new forum posts, retags them and narrates the
- * board in the notifications channel.
+ * state; the bot half reads new forum posts, creates posts for cards made on
+ * the board, retags them, forwards card comments and narrates the board in the
+ * notifications channel.
  */
 
 export const TAIGA_PORT = "taiga";
 
 /** What a notification or a retag needs to know about a card. */
-export type CardView = Pick<TaigaCard, "kind" | "title" | "statusName" | "authorDiscordId" | "guildId" | "channelId" | "threadId" | "taigaRef">;
+export type CardView = Pick<TaigaCard, "kind" | "title" | "statusName" | "authorDiscordId" | "authorName" | "guildId" | "channelId" | "threadId" | "taigaRef">;
 
 export type EpicView = { id: number; ref: number; subject: string; statusName: string | null; isClosed: boolean };
 
 /** One line in the notifications channel. Links are built by the server half, which knows the board. */
 export type TaigaNotice =
   | { type: "cardCreated"; card: CardView; storyUrl: string }
+  | { type: "postCreatedFromCard"; card: CardView; storyUrl: string }
   | { type: "cardMoved"; card: CardView; from: string; to: string; storyUrl: string }
   | { type: "cardDeclined"; card: CardView }
   | { type: "postRemoved"; card: CardView }
@@ -46,6 +48,14 @@ export type ForumPostDetails = {
   author: { id: string; name: string } | null;
 };
 
+/** A forum post to open for a card made on the board. */
+export type CreateForumPostInput = { channelId: string; title: string; content: string; tags: string[] };
+
+export type CreatedForumPost = { guildId: string; channelId: string; threadId: string };
+
+/** A card comment to repeat in its forum post. */
+export type ForumCommentInput = { authorName: string; body: string; createdAt: Date };
+
 /** What the server half asks of Discord for this feature. */
 export interface TaigaBotPort {
   readForumPost(threadId: string): Promise<ForumPostDetails>;
@@ -54,6 +64,10 @@ export interface TaigaBotPort {
    * forum missing tags, is logged on the bot's side and is not an error.
    */
   applyPostState(card: Pick<CardView, "channelId" | "threadId" | "taigaRef">, state: ForumState): Promise<void>;
+  /** Opens a forum post. Null when Discord refused; the reason is logged on the bot's side. */
+  createForumPost(input: CreateForumPostInput): Promise<CreatedForumPost | null>;
+  /** Returns the new message's id, or null when the post is gone or Discord refused. */
+  postCardComment(card: Pick<CardView, "threadId" | "taigaRef">, comment: ForumCommentInput): Promise<string | null>;
   /** Posts one line to the notifications channel. Never throws for Discord's reasons. */
   notify(channelId: string, notice: TaigaNotice): Promise<void>;
 }

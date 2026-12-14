@@ -153,3 +153,53 @@ describe("Taiga requests", () => {
     expect(client.epicUrl(3)).toBe("https://tree.taiga.invalid/project/my-lifts/epic/3");
   });
 });
+
+describe("Taiga story details and comments", () => {
+  beforeEach(() => {
+    handlers["/auth"] = () => json({ auth_token: "token-1", refresh: "refresh-1" });
+  });
+
+  it("reads a story with its description and owner", async () => {
+    handlers["/userstories/555"] = () => json({
+      id: 555, ref: 12, subject: "Doors", status: 1, status_extra_info: { name: "Planned" }, tags: [["bug", null]],
+      description: "They shut too fast.", owner_extra_info: { full_name_display: "Maksim", username: "maksimts" },
+    });
+
+    expect(await new TaigaClient(config).getUserStory(555)).toEqual({
+      id: 555, ref: 12, subject: "Doors", statusId: 1, statusName: "Planned", tags: ["bug"],
+      description: "They shut too fast.", ownerName: "Maksim",
+    });
+  });
+
+  it("defaults a missing description and owner", async () => {
+    handlers["/userstories/1"] = () => json({ id: 1, description: null, owner_extra_info: null });
+    expect(await new TaigaClient(config).getUserStory(1)).toMatchObject({ description: "", ownerName: null });
+
+    handlers["/userstories/2"] = () => json({ id: 2, owner_extra_info: { username: "maksimts" } });
+    expect(await new TaigaClient(config).getUserStory(2)).toMatchObject({ ownerName: "maksimts" });
+  });
+
+  it("lists every visible comment oldest first", async () => {
+    let paginationHeader: string | null = null;
+    handlers["/history/userstory/555?type=comment"] = (_url, init) => {
+      paginationHeader = new Headers(init.headers).get("x-disable-pagination");
+      return json([
+        { id: "c", comment: "third", created_at: "2026-07-24T20:00:00Z", user: { username: "maksimts" } },
+        { id: "b", comment: " second ", created_at: "2026-07-24T19:00:00Z", user: { name: "Maksim", username: "maksimts" } },
+        { id: "a", comment: "first", created_at: "not a date", user: null },
+        { id: "gone", comment: "deleted", delete_comment_date: "2026-07-24T21:00:00Z" },
+        { id: "hidden", comment: "hidden", is_hidden: true },
+        { id: "blank", comment: "  " },
+        { comment: "no id" },
+        { id: 9, comment: "numeric id" },
+      ]);
+    };
+
+    expect(await new TaigaClient(config).listUserStoryComments(555)).toEqual([
+      { id: "a", body: "first", authorName: "Taiga", createdAt: new Date(0) },
+      { id: "b", body: "second", authorName: "Maksim", createdAt: new Date("2026-07-24T19:00:00Z") },
+      { id: "c", body: "third", authorName: "maksimts", createdAt: new Date("2026-07-24T20:00:00Z") },
+    ]);
+    expect(paginationHeader).toBe("True");
+  });
+});

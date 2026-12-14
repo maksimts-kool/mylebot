@@ -1,5 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import { normalizeTaigaTags } from "./mapping.js";
 
 /**
  * Taiga signs the raw POST body with HMAC-SHA1 under the webhook's secret key
@@ -38,6 +39,9 @@ const taigaObject = z.object({
   id: z.number(),
   ref: z.number().optional(),
   subject: z.string().optional(),
+  description: z.string().nullable().optional(),
+  tags: z.array(z.unknown()).nullable().optional(),
+  owner: z.union([taigaUser, z.number()]).nullable().optional(),
   status: taigaStatus.optional(),
   is_closed: z.boolean().optional(),
   permalink: z.string().optional(),
@@ -52,7 +56,9 @@ export const taigaWebhookSchema = z.object({
   data: taigaObject,
   change: z.object({
     diff: z.record(z.string(), z.unknown()).optional(),
-    comment: z.string().optional(),
+    comment: z.string().nullable().optional(),
+    edit_comment_date: z.string().nullable().optional(),
+    delete_comment_date: z.string().nullable().optional(),
   }).loose().optional(),
 }).loose();
 
@@ -71,4 +77,21 @@ export function currentColumn(payload: TaigaWebhookPayload): string | null {
 /** Whether a change payload actually touched the kanban column. */
 export function changedColumn(payload: TaigaWebhookPayload): boolean {
   return Boolean(payload.change?.diff && "status" in payload.change.diff);
+}
+
+export function storyTags(payload: TaigaWebhookPayload): string[] {
+  return normalizeTaigaTags(payload.data.tags);
+}
+
+/** Who to name for a delivery: whoever acted, else the object's owner. */
+export function webhookActorName(payload: TaigaWebhookPayload): string {
+  const owner = typeof payload.data.owner === "object" ? payload.data.owner : null;
+  const names = [payload.by?.full_name, payload.by?.username, owner?.full_name, owner?.username];
+  return names.map((name) => name?.trim()).find(Boolean) ?? "Taiga";
+}
+
+/** A freshly written comment, as opposed to an edit or removal of an old one. */
+export function hasNewComment(payload: TaigaWebhookPayload): boolean {
+  if (payload.action !== "change" || !payload.change?.comment?.trim()) return false;
+  return !payload.change.delete_comment_date && !payload.change.edit_comment_date;
 }

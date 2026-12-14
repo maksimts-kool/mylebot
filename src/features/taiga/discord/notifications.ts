@@ -6,8 +6,8 @@ import type { TaigaCardKind } from "@prisma/client";
 import { errorType } from "../../../core/errors.js";
 import { appLogger } from "../../../core/logger.js";
 import { TaigaColumn, sameName } from "../domain/mapping.js";
-import { discordThreadUrl } from "../domain/story.js";
-import type { CardView, TaigaNotice } from "../link.js";
+import { discordThreadUrl, formatTaigaComment } from "../domain/story.js";
+import type { CardView, ForumCommentInput, TaigaNotice } from "../link.js";
 
 const COLUMN_COLOR: Record<string, number> = {
   [TaigaColumn.SUGGESTED]: 0x3b82f6,
@@ -19,6 +19,7 @@ const COLUMN_COLOR: Record<string, number> = {
 const DECLINED_COLOR = 0xef4444;
 const REMOVED_COLOR = 0x6b7280;
 const EPIC_COLOR = 0x8b5cf6;
+const COMMENT_COLOR = 0x3b82f6;
 
 function columnColor(columnName: string): number {
   const match = Object.entries(COLUMN_COLOR).find(([name]) => sameName(name, columnName));
@@ -27,6 +28,20 @@ function columnColor(columnName: string): number {
 
 export function kindLabel(kind: TaigaCardKind): string {
   return kind === "BUG" ? "Bug report" : "Suggestion";
+}
+
+/** A mention for a post's author, or the plain name for a card made on the board. */
+export function authorValue(card: CardView): string {
+  return card.authorDiscordId ? `<@${card.authorDiscordId}>` : (card.authorName || "Taiga");
+}
+
+/** A card comment as it appears in the forum post. Carries no link to the board. */
+export function renderCommentEmbed(comment: ForumCommentInput): EmbedBuilder {
+  return new EmbedBuilder()
+    .setAuthor({ name: comment.authorName })
+    .setDescription(formatTaigaComment(comment.body))
+    .setColor(COMMENT_COLOR)
+    .setTimestamp(comment.createdAt);
 }
 
 function forumButton(card: CardView): ButtonBuilder {
@@ -92,7 +107,19 @@ export function renderNotice(notice: TaigaNotice): { embed: EmbedBuilder; button
           .setDescription(`**${card.title}**`)
           .setColor(columnColor(card.statusName))
           .addFields(
-            { name: "Author", value: `<@${card.authorDiscordId}>`, inline: true },
+            { name: "Author", value: authorValue(card), inline: true },
+            { name: "Column", value: card.statusName, inline: true },
+          ),
+        buttons: cardButtons(card, notice.storyUrl),
+      };
+    case "postCreatedFromCard":
+      return {
+        embed: new EmbedBuilder()
+          .setTitle(`🆕 ${kindLabel(card.kind)} posted from Taiga`)
+          .setDescription(`**${card.title}**`)
+          .setColor(columnColor(card.statusName))
+          .addFields(
+            { name: "Author", value: authorValue(card), inline: true },
             { name: "Column", value: card.statusName, inline: true },
           ),
         buttons: cardButtons(card, notice.storyUrl),
@@ -106,7 +133,7 @@ export function renderNotice(notice: TaigaNotice): { embed: EmbedBuilder; button
           .addFields(
             { name: "From", value: notice.from, inline: true },
             { name: "To", value: notice.to, inline: true },
-            { name: "Author", value: `<@${card.authorDiscordId}>`, inline: true },
+            { name: "Author", value: authorValue(card), inline: true },
           ),
         buttons: cardButtons(card, notice.storyUrl),
       };
@@ -117,7 +144,7 @@ export function renderNotice(notice: TaigaNotice): { embed: EmbedBuilder; button
           .setDescription(`**${card.title}**`)
           .setColor(DECLINED_COLOR)
           .addFields(
-            { name: "Author", value: `<@${card.authorDiscordId}>`, inline: true },
+            { name: "Author", value: authorValue(card), inline: true },
             { name: "Last column", value: card.statusName, inline: true },
           ),
         buttons: [forumButton(card)],
@@ -129,7 +156,7 @@ export function renderNotice(notice: TaigaNotice): { embed: EmbedBuilder; button
           .setDescription(`**${card.title}**\nThe forum post was deleted, so its Taiga card was removed too.`)
           .setColor(REMOVED_COLOR)
           .addFields(
-            { name: "Author", value: `<@${card.authorDiscordId}>`, inline: true },
+            { name: "Author", value: authorValue(card), inline: true },
             { name: "Last column", value: card.statusName, inline: true },
           ),
         buttons: [],

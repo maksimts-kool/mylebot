@@ -3,16 +3,16 @@ import type { Db } from "../../../core/db.js";
 import { errorType } from "../../../core/errors.js";
 import { LinkUnavailableError } from "../../../core/link.js";
 import type { Logger } from "../../../core/logger.js";
-import { TaigaApiError, type TaigaClient, type TaigaEpic } from "../client.js";
+import { TaigaApiError, type TaigaClient, type TaigaEpic, type TaigaStory } from "../client.js";
 import {
-  DECLINED_TAGS, INITIAL_COLUMN, KNOWN_COLUMNS, isKnownColumn, isShippedColumn,
-  sameName, shouldArchiveForColumn, tagsForColumn,
+  DECLINED_TAGS, INITIAL_COLUMN, KNOWN_COLUMNS, TaigaTag, isKnownColumn, isShippedColumn,
+  kindForTaigaTags, sameName, shouldArchiveForColumn, shouldImportFromColumn, tagsForColumn, taigaTagForKind,
 } from "../domain/mapping.js";
-import { reconcileCards } from "../domain/reconcile.js";
-import { buildStoryDescription, buildStorySubject } from "../domain/story.js";
-import { currentColumn, type TaigaWebhookPayload } from "../domain/webhook.js";
+import { findImportableStories, reconcileCards } from "../domain/reconcile.js";
+import { buildForumPostContent, buildForumPostTitle, buildStoryDescription, buildStorySubject } from "../domain/story.js";
+import { currentColumn, hasNewComment, storyTags, webhookActorName, type TaigaWebhookPayload } from "../domain/webhook.js";
 import type { ForumPostMeta, TaigaBotPort, TaigaNotice } from "../link.js";
-import type { TaigaSettingsService } from "./settings.js";
+import type { TaigaSettings, TaigaSettingsService } from "./settings.js";
 
 /** The board's side of the configuration health check. The forums are checked where Discord is. */
 export type HealthReport = {
@@ -20,6 +20,17 @@ export type HealthReport = {
   trackedCards: number;
   missingColumns: string[];
   problems: string[];
+};
+
+/** What is known about a board card that has no forum post yet. */
+type StoryCandidate = {
+  ref: number;
+  subject: string;
+  statusName: string | null;
+  tags: string[];
+  /** Undefined when the source did not carry it, so the story is read in full. */
+  description?: string | undefined;
+  ownerName?: string | null;
 };
 
 /**
@@ -33,6 +44,10 @@ export type HealthReport = {
  */
 export class TaigaSyncService {
   private readonly log: Logger;
+  /** Cards being made from forum posts whose row is not committed yet. */
+  private readonly pendingDiscordCreates = new Set<Promise<void>>();
+  private readonly importingStories = new Map<number, Promise<TaigaCard | null>>();
+  private readonly syncingComments = new Map<number, Promise<void>>();
 
   constructor(
     private readonly db: Db,
@@ -90,31 +105,33 @@ export class TaigaSyncService {
     }
 
     const statusId = await this.statusIdFor(INITIAL_COLUMN);
-    const story = await this.taiga.createUserStory({
-      subject: buildStorySubject(post.name),
-      description: buildStoryDescription({
-        body: starter?.content ?? "",
-        guildId: post.guildId,
-        threadId: post.threadId,
-        author: { discordId: author.id, name: author.name },
-      }),
-      ...(statusId === undefined ? {} : { statusId }),
-      tags: [kind === "BUG" ? "bug" : "suggestion"],
-    });
-
-    const card = await this.db.taigaCard.create({
-      data: {
-        taigaStoryId: story.id,
-        taigaRef: story.ref,
-        guildId: post.guildId,
-        channelId: post.parentId ?? "",
-        threadId: post.threadId,
-        kind,
-        title: buildStorySubject(post.name),
-        statusName: INITIAL_COLUMN,
-        authorDiscordId: author.id,
-        authorName: author.name,
-      },
+    const { story, card } = await this.trackDiscordCreate(async () => {
+      const story = await this.taiga.createUserStory({
+        subject: buildStorySubject(post.name),
+        description: buildStoryDescription({
+          body: starter?.content ?? "",
+          guildId: post.guildId,
+          threadId: post.threadId,
+          author: { discordId: author.id, name: author.name },
+        }),
+        ...(statusId === undefined ? {} : { statusId }),
+        tags: [taigaTagForKind(kind)],
+      });
+      const card = await this.db.taigaCard.create({
+        data: {
+          taigaStoryId: story.id,
+          taigaRef: story.ref,
+          guildId: post.guildId,
+          channelId: post.parentId ?? "",
+          threadId: post.threadId,
+          kind,
+          title: buildStorySubject(post.name),
+          statusName: INITIAL_COLUMN,
+          authorDiscordId: author.id,
+          authorName: author.name,
+        },
+      });
+      return { story, card };
     });
     this.log.info({ actor: card.authorName, card: `#${story.ref}`, kind }, "Card created from a forum post");
     await this.applyColumnToPost(card, INITIAL_COLUMN).catch((error: unknown) => {
@@ -158,18 +175,36 @@ export class TaigaSyncService {
     }
     if (payload.type !== "userstory") return true;
 
-    const card = await this.db.taigaCard.findUnique({ where: { taigaStoryId: payload.data.id } });
-    if (!card) return true; // A card with no forum post behind it is not ours to report on.
+    const storyId = payload.data.id;
+    let card = await this.findCard(storyId);
+    const importing = this.importingStories.get(storyId);
+    if (!card && importing) {
+      // Let a half-done import finish, so this delivery applies to its card.
+      await importing.catch(() => null);
+      card = await this.db.taigaCard.findUnique({ where: { taigaStoryId: storyId } });
+    }
+
+    if (!card) {
+      if (payload.action === "delete") return true;
+      const { description } = payload.data;
+      await this.importStory(storyId, {
+        ref: payload.data.ref ?? 0,
+        subject: payload.data.subject ?? "",
+        statusName: currentColumn(payload),
+        tags: storyTags(payload),
+        description: description === undefined ? undefined : description ?? "",
+        ownerName: webhookActorName(payload),
+      });
+      return true;
+    }
 
     if (payload.action === "delete") {
       await this.handleCardDeleted(card);
       return true;
     }
-    if (payload.action === "create" || payload.action === "change") {
-      const column = currentColumn(payload);
-      if (!column || sameName(column, card.statusName)) return true;
-      await this.applyColumnChange(card, column);
-    }
+    const column = currentColumn(payload);
+    if (column && !sameName(column, card.statusName)) await this.applyColumnChange(card, column);
+    if (hasNewComment(payload)) await this.syncCardComments(card);
     return true;
   }
 
@@ -219,6 +254,124 @@ export class TaigaSyncService {
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return false;
       throw error;
+    }
+  }
+
+  // ---------------------------------------------------------------- Cards made on the board
+
+  /**
+   * Opens a forum post for a tagged card that has none, then copies the card's
+   * comments into it. Serialised per story, so a webhook and the reconcile
+   * sweep cannot both post it.
+   */
+  private importStory(storyId: number, candidate: StoryCandidate): Promise<TaigaCard | null> {
+    return this.queue(this.importingStories, storyId, () => this.createPostForStory(storyId, candidate));
+  }
+
+  private async createPostForStory(storyId: number, candidate: StoryCandidate): Promise<TaigaCard | null> {
+    const tracked = await this.findCard(storyId);
+    if (tracked) return tracked;
+    const settings = await this.settings.get();
+    if (!settings.enabled) return null;
+
+    let story = candidate;
+    let target = this.importTarget(storyId, story, settings);
+    if (!target) return null;
+    if (story.description === undefined) {
+      story = await this.taiga.getUserStory(storyId);
+      // The full read is newer: the card may have moved or been retagged since.
+      target = this.importTarget(storyId, story, settings);
+      if (!target) return null;
+    }
+    const { kind, channelId, statusName, tags } = target;
+
+    const title = buildForumPostTitle(story.subject);
+    const post = await this.discord.createForumPost({
+      channelId,
+      title,
+      content: buildForumPostContent(story.description ?? ""),
+      tags,
+    });
+    if (!post) return null;
+
+    const card = await this.db.taigaCard.create({
+      data: {
+        taigaStoryId: storyId,
+        taigaRef: story.ref,
+        guildId: post.guildId,
+        channelId: post.channelId,
+        threadId: post.threadId,
+        kind,
+        title,
+        statusName,
+        authorDiscordId: null,
+        authorName: story.ownerName || "Taiga",
+      },
+    });
+    this.log.info({ actor: card.authorName, card: `#${card.taigaRef}`, kind }, "Forum post created from a card");
+    await this.notify({ type: "postCreatedFromCard", card, storyUrl: this.taiga.storyUrl(card.taigaRef) });
+    try {
+      await this.syncCardComments(card);
+    } catch (error) {
+      // The post exists either way; the reconcile sweep copies what is missing.
+      if (error instanceof LinkUnavailableError) throw error;
+      this.log.warn({ err: error, errorType: errorType(error), card: `#${card.taigaRef}` }, "Could not copy the comments of a card");
+    }
+    return card;
+  }
+
+  /** Where a card's post would go, or null when it should not get one. */
+  private importTarget(
+    storyId: number,
+    { statusName, tags }: StoryCandidate,
+    settings: TaigaSettings,
+  ): { kind: TaigaCardKind; channelId: string; statusName: string; tags: string[] } | null {
+    const kind = kindForTaigaTags(tags);
+    if (!kind) {
+      if (Object.values(TaigaTag).every((wanted) => tags.some((tag) => sameName(tag, wanted)))) {
+        this.log.warn({ storyId }, "Card is tagged both bug and suggestion; no forum post was created");
+      }
+      return null;
+    }
+    if (!statusName || !shouldImportFromColumn(statusName)) return null;
+    const channelId = kind === "BUG" ? settings.bugForumChannelId : settings.suggestionForumChannelId;
+    const forumTags = tagsForColumn(statusName);
+    if (!channelId || !forumTags) return null;
+    return { kind, channelId, statusName, tags: forumTags };
+  }
+
+  // ---------------------------------------------------------------- Comments
+
+  /** Forwards the card's comments that its post does not show yet. Serialised per story. */
+  private syncCardComments(card: TaigaCard): Promise<void> {
+    return this.queue(this.syncingComments, card.taigaStoryId, () => this.forwardComments(card));
+  }
+
+  private async forwardComments(card: TaigaCard): Promise<void> {
+    const comments = await this.taiga.listUserStoryComments(card.taigaStoryId);
+    if (!comments.length) return;
+    const rows = await this.db.taigaCardComment.findMany({
+      where: { taigaStoryId: card.taigaStoryId },
+      select: { taigaCommentId: true },
+    });
+    const forwarded = new Set(rows.map((row) => row.taigaCommentId));
+    for (const comment of comments) {
+      if (forwarded.has(comment.id)) continue;
+      // An unreachable bot throws here, before anything is recorded, so the
+      // reconcile sweep tries again.
+      const messageId = await this.discord.postCardComment(
+        { threadId: card.threadId, taigaRef: card.taigaRef },
+        { authorName: comment.authorName, body: comment.body, createdAt: comment.createdAt },
+      );
+      if (!messageId) break;
+      try {
+        await this.db.taigaCardComment.create({
+          data: { taigaCommentId: comment.id, taigaStoryId: card.taigaStoryId, cardId: card.id, discordMessageId: messageId },
+        });
+      } catch (error) {
+        if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")) throw error;
+      }
+      this.log.info({ actor: comment.authorName, card: `#${card.taigaRef}` }, "Card comment forwarded to the forum post");
     }
   }
 
@@ -277,14 +430,16 @@ export class TaigaSyncService {
 
   /**
    * Repairs anything the webhook missed — a delivery lost while the bot was
-   * restarting, or a failed handler. Safe to run on a timer.
+   * restarting, or a failed handler — and gives tagged cards that have no post
+   * one. Safe to run on a timer.
    */
   async reconcile(): Promise<void> {
     const settings = await this.settings.get();
     if (!settings.enabled) return;
 
-    const tracked = await this.db.taigaCard.findMany({ where: { declinedAt: null, deleting: false } });
-    let remote: { id: number; statusName: string | null }[] | null = null;
+    const allTracked = await this.db.taigaCard.findMany();
+    const tracked = allTracked.filter((card) => card.declinedAt === null && !card.deleting);
+    let remote: TaigaStory[] | null = null;
     try {
       remote = await this.taiga.listUserStories();
     } catch (error) {
@@ -297,9 +452,12 @@ export class TaigaSyncService {
       { remoteComplete: remote !== null },
     );
     let repaired = 0;
+    let discordUnavailable = false;
+    const removedStoryIds = new Set<number>();
     for (const action of actions) {
       const card = tracked.find((item) => item.taigaStoryId === action.taigaStoryId);
       if (!card) continue;
+      if (action.type === "missing") removedStoryIds.add(card.taigaStoryId);
       try {
         if (action.type === "moved") await this.applyColumnChange(card, action.to);
         else await this.handleCardDeleted(card);
@@ -309,12 +467,47 @@ export class TaigaSyncService {
         // gateway is back picks them all up.
         if (error instanceof LinkUnavailableError) {
           this.log.debug({ pending: actions.length - repaired }, "Discord is not reachable; reconcile will finish once it is");
+          discordUnavailable = true;
           break;
         }
         this.log.error({ err: error, errorType: errorType(error), card: `#${card.taigaRef}`, action: action.type }, "Reconcile step failed");
       }
     }
     if (repaired) this.log.info({ repaired }, "Reconcile repaired card state");
+
+    if (remote !== null && !discordUnavailable) {
+      const stories = new Map(remote.map((story) => [story.id, story]));
+      // Declined and half-deleted rows count as tracked: they already have a post.
+      for (const { id } of findImportableStories(allTracked.map((card) => card.taigaStoryId), remote)) {
+        const story = stories.get(id)!;
+        try {
+          await this.importStory(id, { ...story, description: undefined });
+        } catch (error) {
+          if (error instanceof LinkUnavailableError) {
+            this.log.debug({ reason: error.message }, "Discord is not reachable; cards will be posted once it is");
+            discordUnavailable = true;
+            break;
+          }
+          this.log.error({ err: error, errorType: errorType(error), card: `#${story.ref}` }, "Could not create a forum post for a card");
+        }
+      }
+    }
+
+    if (remote !== null && !discordUnavailable) {
+      // Cards posted just now are not in this list; their comments came with them.
+      for (const card of tracked) {
+        if (removedStoryIds.has(card.taigaStoryId)) continue;
+        try {
+          await this.syncCardComments(card);
+        } catch (error) {
+          if (error instanceof LinkUnavailableError) {
+            this.log.debug({ reason: error.message }, "Discord is not reachable; comments will be forwarded once it is");
+            break;
+          }
+          this.log.warn({ err: error, errorType: errorType(error), card: `#${card.taigaRef}` }, "Could not forward the comments of a card");
+        }
+      }
+    }
 
     await this.reconcileEpics(settings.epicsSeededAt !== null);
   }
@@ -340,6 +533,45 @@ export class TaigaSyncService {
   }
 
   // ---------------------------------------------------------------- Helpers
+
+  /** Holds back webhook lookups while a forum post's card is being created. */
+  private async trackDiscordCreate<T>(work: () => Promise<T>): Promise<T> {
+    const run = work();
+    const settled = run.then(() => undefined, () => undefined);
+    this.pendingDiscordCreates.add(settled);
+    try {
+      return await run;
+    } finally {
+      this.pendingDiscordCreates.delete(settled);
+    }
+  }
+
+  /**
+   * The card for a story. A miss while cards are still being created from forum
+   * posts is checked again afterwards: Taiga's `create` webhook can arrive
+   * before the row is committed.
+   */
+  private async findCard(storyId: number): Promise<TaigaCard | null> {
+    const where = { where: { taigaStoryId: storyId } };
+    // Taken before the query, so a create that finishes during it is still seen.
+    const before = [...this.pendingDiscordCreates];
+    const card = await this.db.taigaCard.findUnique(where);
+    if (card) return card;
+    const waiting = [...before, ...this.pendingDiscordCreates];
+    if (!waiting.length) return null;
+    await Promise.allSettled(waiting);
+    return this.db.taigaCard.findUnique(where);
+  }
+
+  /** Runs `work` after whatever is already queued under the same story. */
+  private queue<T>(queued: Map<number, Promise<T>>, storyId: number, work: () => Promise<T>): Promise<T> {
+    const previous: Promise<unknown> = queued.get(storyId) ?? Promise.resolve();
+    const run = previous.then(work, work);
+    queued.set(storyId, run);
+    const release = () => { if (queued.get(storyId) === run) queued.delete(storyId); };
+    run.then(release, release);
+    return run;
+  }
 
   private kindForChannel(parentId: string | null, bugForumId: string, suggestionForumId: string): TaigaCardKind | null {
     if (!parentId) return null;

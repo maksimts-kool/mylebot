@@ -21,6 +21,12 @@ export const ForumTag = {
   DECLINED: "Declined",
 } as const;
 
+/** The Taiga card tags that say which forum a card belongs in. */
+export const TaigaTag = {
+  BUG: "bug",
+  SUGGESTION: "suggestion",
+} as const;
+
 /** Every column the bot expects to exist on the board. */
 export const KNOWN_COLUMNS: string[] = Object.values(TaigaColumn);
 
@@ -70,4 +76,34 @@ export function isShippedColumn(columnName: string): boolean {
 /** Posts in a terminal state get archived: declined ones and shipped ones. */
 export function shouldArchiveForColumn(columnName: string): boolean {
   return isShippedColumn(columnName);
+}
+
+/**
+ * Tag names as plain strings. Taiga returns tags as [name, colour] pairs but
+ * accepts, and in webhooks sends, plain strings.
+ */
+export function normalizeTaigaTags(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((tag: unknown) => {
+    const name: unknown = Array.isArray(tag) ? tag[0] : tag;
+    const trimmed = typeof name === "string" ? name.trim() : "";
+    return trimmed ? [trimmed] : [];
+  });
+}
+
+export function taigaTagForKind(kind: "BUG" | "SUGGESTION"): string {
+  return kind === "BUG" ? TaigaTag.BUG : TaigaTag.SUGGESTION;
+}
+
+/** Null when a card carries neither tag or both: never guess which forum it belongs in. */
+export function kindForTaigaTags(tags: string[]): "BUG" | "SUGGESTION" | null {
+  const bug = tags.some((tag) => sameName(tag, TaigaTag.BUG));
+  const suggestion = tags.some((tag) => sameName(tag, TaigaTag.SUGGESTION));
+  if (bug === suggestion) return null;
+  return bug ? "BUG" : "SUGGESTION";
+}
+
+/** Only cards still on the board get a post: known columns, minus the shipped one. */
+export function shouldImportFromColumn(columnName: string | null | undefined): boolean {
+  return Boolean(columnName) && isKnownColumn(columnName!) && !isShippedColumn(columnName!);
 }

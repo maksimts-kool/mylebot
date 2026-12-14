@@ -1,8 +1,12 @@
-/** Building the Taiga card content from a Discord forum post. Pure. */
+/** Building Taiga card content from a Discord forum post, and Discord content from a card. Pure. */
 
 export const MAX_SUBJECT_LENGTH = 200;
 export const MAX_BODY_LENGTH = 6_000;
 export const EMPTY_BODY_PLACEHOLDER = "_The post had no text content._";
+export const MAX_FORUM_TITLE_LENGTH = 100;
+export const MAX_FORUM_CONTENT_LENGTH = 2_000;
+export const MAX_COMMENT_LENGTH = 4_000;
+export const EMPTY_CARD_DESCRIPTION_PLACEHOLDER = "_No description provided._";
 
 export type StoryAuthor = {
   discordId: string;
@@ -45,4 +49,17 @@ export function buildStoryDescription({ body, guildId, threadId, author }: Story
     "",
     `Created by: @${author.name} (Discord ID ${author.discordId})`,
   ].join("\n");
+}
+
+export function buildForumPostTitle(subject: string): string {
+  return truncate(subject, MAX_FORUM_TITLE_LENGTH) || "Untitled card";
+}
+
+/** The card's description alone: the post carries no link back to Taiga. */
+export function buildForumPostContent(description: string): string {
+  return truncate(description, MAX_FORUM_CONTENT_LENGTH) || EMPTY_CARD_DESCRIPTION_PLACEHOLDER;
+}
+
+export function formatTaigaComment(comment: string): string {
+  return truncate(comment, MAX_COMMENT_LENGTH);
 }

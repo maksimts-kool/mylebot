@@ -1,4 +1,4 @@
-import { sameName } from "./mapping.js";
+import { kindForTaigaTags, sameName, shouldImportFromColumn } from "./mapping.js";
 
 /** What the bot believes about a card. */
 export type TrackedCard = {
@@ -11,6 +11,7 @@ export type TrackedCard = {
 export type RemoteStory = {
   id: number;
   statusName: string | null;
+  tags?: string[];
 };
 
 export type ReconcileAction =
@@ -45,4 +46,19 @@ export function reconcileCards(
     }
   }
   return actions;
+}
+
+export type ImportableStory = { id: number; statusName: string; kind: "BUG" | "SUGGESTION" };
+
+/** Board cards with no forum post yet that should get one. */
+export function findImportableStories(
+  trackedStoryIds: Iterable<number>,
+  remote: Array<{ id: number; statusName: string | null; tags: string[] }>,
+): ImportableStory[] {
+  const tracked = new Set(trackedStoryIds);
+  return remote.flatMap(({ id, statusName, tags }) => {
+    const kind = kindForTaigaTags(tags);
+    if (tracked.has(id) || !statusName || !shouldImportFromColumn(statusName) || !kind) return [];
+    return [{ id, statusName, kind }];
+  });
 }

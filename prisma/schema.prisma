@@ -130,8 +130,8 @@ enum TaigaCardKind {
   SUGGESTION
 }
 
-/// A Discord forum post paired with the Taiga user story it created. Only posts
-/// created after the integration was switched on ever get a row here.
+/// A Discord forum post paired with a Taiga user story: either the story the
+/// post created, or the post created for a story made on the board.
 model TaigaCard {
   id              String        @id @default(cuid())
   taigaStoryId    Int           @unique
@@ -142,7 +142,8 @@ model TaigaCard {
   kind            TaigaCardKind
   title           String
   statusName      String
-  authorDiscordId String
+  /// Null for cards created in Taiga, which have no Discord author.
+  authorDiscordId String?
   authorName      String
   declinedAt      DateTime?
   /// Set just before the bot deletes the story in Taiga, so the webhook the
@@ -151,7 +152,23 @@ model TaigaCard {
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
 
+  comments TaigaCardComment[]
+
   @@index([statusName])
+}
+
+/// A Taiga story comment already forwarded into the card's Discord forum post.
+model TaigaCardComment {
+  id               String    @id @default(cuid())
+  taigaCommentId   String    @unique
+  taigaStoryId     Int
+  cardId           String
+  card             TaigaCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  discordMessageId String
+  createdAt        DateTime  @default(now())
+
+  @@index([taigaStoryId])
+  @@index([cardId])
 }
 
 /// Idempotency keys for Taiga webhook deliveries, which Taiga may retry.

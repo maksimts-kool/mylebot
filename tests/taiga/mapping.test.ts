@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  DECLINED_TAGS, ForumTag, INITIAL_COLUMN, KNOWN_COLUMNS, TaigaColumn,
-  isKnownColumn, isShippedColumn, shouldArchiveForColumn, tagsForColumn,
+  DECLINED_TAGS, ForumTag, INITIAL_COLUMN, KNOWN_COLUMNS, TaigaColumn, TaigaTag,
+  isKnownColumn, isShippedColumn, kindForTaigaTags, normalizeTaigaTags, shouldArchiveForColumn,
+  shouldImportFromColumn, tagsForColumn, taigaTagForKind,
 } from "../../src/features/taiga/domain/mapping.js";
 
 describe("column to forum tag mapping", () => {
@@ -50,5 +51,48 @@ describe("terminal states", () => {
     expect(shouldArchiveForColumn(TaigaColumn.IN_GAME)).toBe(true);
     expect(shouldArchiveForColumn(TaigaColumn.DONE)).toBe(false);
     expect(shouldArchiveForColumn(TaigaColumn.PLANNED)).toBe(false);
+  });
+});
+
+describe("Taiga card tags", () => {
+  it("reads plain names and [name, colour] pairs, dropping anything else", () => {
+    expect(normalizeTaigaTags([" bug ", ["suggestion", "#fff"], ["ui", null], "  ", ["", "#000"], 7, null, []]))
+      .toEqual(["bug", "suggestion", "ui"]);
+  });
+
+  it("treats a missing tag list as empty", () => {
+    expect(normalizeTaigaTags(undefined)).toEqual([]);
+    expect(normalizeTaigaTags(null)).toEqual([]);
+    expect(normalizeTaigaTags("bug")).toEqual([]);
+  });
+
+  it("names the Taiga tag for each kind", () => {
+    expect(taigaTagForKind("BUG")).toBe(TaigaTag.BUG);
+    expect(taigaTagForKind("SUGGESTION")).toBe(TaigaTag.SUGGESTION);
+  });
+
+  it("picks a kind regardless of case, padding and unrelated tags", () => {
+    expect(kindForTaigaTags(["ui", " BUG "])).toBe("BUG");
+    expect(kindForTaigaTags(["Suggestion"])).toBe("SUGGESTION");
+  });
+
+  it("refuses to guess with neither or both tags", () => {
+    expect(kindForTaigaTags([])).toBeNull();
+    expect(kindForTaigaTags(["ui", "bugfix"])).toBeNull();
+    expect(kindForTaigaTags(["bug", "suggestion"])).toBeNull();
+  });
+});
+
+describe("importable columns", () => {
+  it("imports from every active column", () => {
+    for (const column of [TaigaColumn.SUGGESTED, TaigaColumn.PLANNED, TaigaColumn.IN_PROGRESS, TaigaColumn.DONE, " done "]) {
+      expect(shouldImportFromColumn(column)).toBe(true);
+    }
+  });
+
+  it("skips shipped, unknown and missing columns", () => {
+    for (const column of [TaigaColumn.IN_GAME, "in GAME", "Backlog", "", null, undefined]) {
+      expect(shouldImportFromColumn(column)).toBe(false);
+    }
   });
 });
