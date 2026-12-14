@@ -4,7 +4,9 @@ All notable changes are recorded here.
 
 ## Unreleased
 
-_Nothing yet._
+- Added forum posts for Taiga cards. A card tagged `bug` or `suggestion` (in any letter case) in `Suggested`, `Planned`, `In progress`, or `Done` now gets a post in the matching forum, with the column's tags and the card's description, no link to Taiga, and mentions that ping nobody. Cards in `In game`, untagged cards, and cards with both tags are skipped. A card is posted when it is tagged, and tagged cards already on the board are picked up by the next reconcile, so the first one after updating can post many at once. Deleting one of these posts deletes its card, as with any tracked post.
+- Comments on a tracked Taiga card are now copied into its forum post with the commenter's name and no link to Taiga, reopening an archived post briefly if needed. Comments already on tracked and newly posted cards are copied too, each only once, so anything private written on those cards becomes visible in the forum. Later edits and deletions are not copied.
+- The bot now needs **Send Messages** (to create posts) and **Send Messages in Threads** in both Taiga forums.
 
 ## 0.17.0 - 2026-11-05
 
