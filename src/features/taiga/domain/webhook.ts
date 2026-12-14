@@ -44,6 +44,8 @@ const taigaObject = z.object({
   owner: z.union([taigaUser, z.number()]).nullable().optional(),
   status: taigaStatus.optional(),
   is_closed: z.boolean().optional(),
+  /** On task deliveries: the story the task belongs to. */
+  user_story: z.union([z.number(), z.object({ id: z.number() }).loose()]).nullable().optional(),
   permalink: z.string().optional(),
   project: z.object({ id: z.number().optional(), name: z.string().optional() }).loose().optional(),
 }).loose();
@@ -77,6 +79,13 @@ export function currentColumn(payload: TaigaWebhookPayload): string | null {
 /** Whether a change payload actually touched the kanban column. */
 export function changedColumn(payload: TaigaWebhookPayload): boolean {
   return Boolean(payload.change?.diff && "status" in payload.change.diff);
+}
+
+/** The story a task delivery belongs to, or null for a task outside any story. */
+export function taskStoryId(payload: TaigaWebhookPayload): number | null {
+  const story = payload.data.user_story;
+  if (typeof story === "number") return story;
+  return story?.id ?? null;
 }
 
 export function storyTags(payload: TaigaWebhookPayload): string[] {

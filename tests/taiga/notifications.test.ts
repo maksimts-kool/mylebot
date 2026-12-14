@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { authorValue, renderCommentEmbed, renderNotice } from "../../src/features/taiga/discord/notifications.js";
+import { authorValue, renderCommentEmbed, renderNotice, renderTasksEmbed } from "../../src/features/taiga/discord/notifications.js";
 import type { CardView, TaigaNotice } from "../../src/features/taiga/link.js";
 
 const card: CardView = {
@@ -45,5 +45,17 @@ describe("a forwarded comment", () => {
     expect(renderCommentEmbed({ authorName: "Maksim", body: "  Fixed. ", createdAt }).toJSON()).toEqual({
       author: { name: "Maksim" }, description: "Fixed.", color: 0x3b82f6, timestamp: createdAt.toISOString(),
     });
+  });
+});
+
+describe("a card's task list", () => {
+  const task = { id: 1, ref: 1, subject: "Wire it", statusName: "New", isClosed: false, order: 1 };
+
+  it("is blue with its progress while work remains, and links nowhere", () => {
+    expect(renderTasksEmbed([task]).toJSON()).toEqual({ title: "Tasks (0/1)", description: "⬜ Wire it *(New)*", color: 0x3b82f6 });
+  });
+
+  it("turns green when every task is done", () => {
+    expect(renderTasksEmbed([{ ...task, isClosed: true }]).toJSON()).toMatchObject({ title: "Tasks (1/1)", color: 0x22c55e });
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_APPLIED_TAGS, nextAppliedTags } from "../../src/features/taiga/discord/tags.js";
+import { MAX_APPLIED_TAGS, nextAppliedTags, withAddedTags } from "../../src/features/taiga/discord/tags.js";
 
 // Tag ids as they come back from a forum channel.
 const NEW = "tag-new";
@@ -37,5 +37,22 @@ describe("choosing a post's tags", () => {
     expect(result).toHaveLength(MAX_APPLIED_TAGS);
     expect(result.slice(0, 2)).toEqual([APPROVED, IN_PROGRESS]);
     expect(result).not.toContain(NEW);
+  });
+});
+
+describe("adding a tag to a post", () => {
+  it("appends a missing tag after the ones already there", () => {
+    expect(withAddedTags([NEW], [BUG])).toEqual([NEW, BUG]);
+    expect(withAddedTags([], [BUG])).toEqual([BUG]);
+  });
+
+  it("changes nothing when the tag is already applied", () => {
+    expect(withAddedTags([BUG, NEW], [BUG])).toEqual([BUG, NEW]);
+  });
+
+  it("never drops an existing tag to make room", () => {
+    const full = ["extra-1", "extra-2", "extra-3", "extra-4", NEW];
+    expect(full).toHaveLength(MAX_APPLIED_TAGS);
+    expect(withAddedTags(full, [BUG])).toEqual(full);
   });
 });

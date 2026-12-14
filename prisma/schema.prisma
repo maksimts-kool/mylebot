@@ -149,6 +149,11 @@ model TaigaCard {
   /// Set just before the bot deletes the story in Taiga, so the webhook the
   /// deletion triggers is not mistaken for someone declining the card.
   deleting        Boolean       @default(false)
+  /// The forum message listing the card's tasks, and a digest of what it shows.
+  tasksMessageId  String?
+  tasksDigest     String?
+  /// Set once the post has been given its Bug/Suggestion forum category tag.
+  categoryTagged  Boolean       @default(false)
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
 

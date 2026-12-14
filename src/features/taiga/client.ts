@@ -1,5 +1,6 @@
 import type { Config } from "../../core/config.js";
 import { normalizeTaigaTags } from "./domain/mapping.js";
+import { sortTasks, type TaigaTaskView } from "./domain/tasks.js";
 
 export class TaigaApiError extends Error {
   constructor(readonly status: number, readonly endpoint: string, readonly detail?: string) {
@@ -19,6 +20,7 @@ export type TaigaStory = {
 };
 export type TaigaStoryDetail = TaigaStory & { description: string; ownerName: string | null };
 export type TaigaComment = { id: string; body: string; authorName: string; createdAt: Date };
+export type TaigaTask = TaigaTaskView & { userStoryId: number | null };
 export type TaigaEpic = {
   id: number;
   ref: number;
@@ -190,6 +192,18 @@ export class TaigaClient {
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
   }
 
+  async listUserStoryTasks(storyId: number): Promise<TaigaTask[]> {
+    const raw = await this.list<Record<string, unknown>>(`/tasks?user_story=${storyId}`);
+    return sortTasks(raw.map((task) => this.toTask(task)));
+  }
+
+  /** Every task on the board, so a sweep needs one read instead of one per card. */
+  async listProjectTasks(): Promise<TaigaTask[]> {
+    const project = await this.projectId();
+    const raw = await this.list<Record<string, unknown>>(`/tasks?project=${project}`);
+    return sortTasks(raw.map((task) => this.toTask(task)));
+  }
+
   async deleteUserStory(storyId: number): Promise<void> {
     await this.request<void>("DELETE", `/userstories/${storyId}`);
   }
@@ -239,6 +253,21 @@ export class TaigaClient {
       authorName: user?.name || user?.full_name || user?.username || "Taiga",
       createdAt: Number.isNaN(createdAt.getTime()) ? new Date(0) : createdAt,
     }];
+  }
+
+  private toTask(raw: Record<string, unknown>): TaigaTask {
+    const extra = raw["status_extra_info"] as { name?: unknown; is_closed?: unknown } | null | undefined;
+    const story = raw["user_story"] as number | { id?: unknown } | null | undefined;
+    const storyId = typeof story === "object" ? story?.id : story;
+    return {
+      id: Number(raw["id"]),
+      ref: Number(raw["ref"] ?? 0),
+      subject: typeof raw["subject"] === "string" ? raw["subject"] : "",
+      statusName: typeof extra?.name === "string" ? extra.name : null,
+      isClosed: extra?.is_closed === true || raw["is_closed"] === true,
+      order: typeof raw["us_order"] === "number" ? raw["us_order"] : Number.MAX_SAFE_INTEGER,
+      userStoryId: typeof storyId === "number" ? storyId : null,
+    };
   }
 
   private toEpic(raw: Record<string, unknown>): TaigaEpic {

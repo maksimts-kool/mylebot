@@ -38,6 +38,9 @@ function syncWith(discord: Partial<TaigaBotPort>) {
     applyPostState: vi.fn().mockResolvedValue(undefined),
     createForumPost: vi.fn(),
     postCardComment: vi.fn(),
+    addPostTags: vi.fn().mockResolvedValue(true),
+    upsertTasksMessage: vi.fn(),
+    deleteTasksMessage: vi.fn(),
     notify: vi.fn().mockResolvedValue(undefined),
     ...discord,
   };
@@ -104,7 +107,7 @@ const duplicate = () => new Prisma.PrismaClientKnownRequestError("duplicate", { 
 
 /** Just enough of the two card tables, with their unique keys. */
 function memoryDb(seed: Row[] = []) {
-  const cards: Row[] = seed.map((row) => ({ ...row }));
+  const cards: Row[] = seed.map((row) => ({ tasksMessageId: null, tasksDigest: null, categoryTagged: false, ...row }));
   const comments: Row[] = [];
   const deliveries = new Set<string>();
   const find = (where: Row) => cards.find((row) => Object.entries(where).every(([key, value]) => row[key] === value));
@@ -124,7 +127,7 @@ function memoryDb(seed: Row[] = []) {
       findMany: async () => cards.map((row) => ({ ...row })),
       create: async ({ data }: { data: Row }) => {
         if (find({ taigaStoryId: data["taigaStoryId"] }) || find({ threadId: data["threadId"] })) throw duplicate();
-        const row = { id: `card-${cards.length + 1}`, declinedAt: null, deleting: false, ...data };
+        const row = { id: `card-${cards.length + 1}`, declinedAt: null, deleting: false, tasksMessageId: null, tasksDigest: null, categoryTagged: false, ...data };
         cards.push(row);
         return { ...row };
       },
@@ -145,6 +148,9 @@ function memoryDb(seed: Row[] = []) {
 }
 
 const comment = (id: string, body = `body ${id}`) => ({ id, body, authorName: "Maksim", createdAt: new Date("2026-07-24T18:00:00Z") });
+
+const boardTask = (id: number, userStoryId = 5, isClosed = false) =>
+  ({ id, ref: id, subject: `Task ${id}`, statusName: "New", isClosed, order: id, userStoryId });
 
 const boardStory = (id: number, statusName = "Planned", tags = ["bug"]) =>
   ({ id, ref: id + 100, subject: `Card ${id}`, statusId: 1, statusName, tags });
@@ -167,6 +173,8 @@ function board({ cards = [] as Row[], settings: overrides = {} } = {}) {
     getUserStory: vi.fn(async (id: number) => ({ ...boardStory(id), description: `Full text ${id}`, ownerName: "Owner" })),
     listUserStories: vi.fn().mockResolvedValue([] as ReturnType<typeof boardStory>[]),
     listUserStoryComments: vi.fn().mockResolvedValue([] as ReturnType<typeof comment>[]),
+    listUserStoryTasks: vi.fn().mockResolvedValue([] as ReturnType<typeof boardTask>[]),
+    listProjectTasks: vi.fn().mockResolvedValue([] as ReturnType<typeof boardTask>[]),
     listEpics: vi.fn().mockResolvedValue([]),
   };
   let posts = 0;
@@ -182,6 +190,9 @@ function board({ cards = [] as Row[], settings: overrides = {} } = {}) {
       messages += 1;
       return `message-${messages}`;
     }),
+    addPostTags: vi.fn(async (_card: { threadId: string }, _tags: string[]) => true),
+    upsertTasksMessage: vi.fn(async (_card: { threadId: string }, messageId: string | null, _tasks: unknown[]): Promise<string | null> => messageId ?? "tasks-message"),
+    deleteTasksMessage: vi.fn(async (_card: { threadId: string }, _messageId: string) => true),
     notify: vi.fn().mockResolvedValue(undefined),
   };
   const sync = new TaigaSyncService(memory.db as never, taiga as never, settings as never, port, silent);
@@ -207,11 +218,11 @@ describe("a card made on the board", () => {
     await sync.handleWebhook(webhook("create"), "f1");
 
     expect(port.createForumPost).toHaveBeenCalledWith({
-      channelId: "idea-forum", title: "Glass lift", content: "See-through walls", tags: ["Approved", "In progress"],
+      channelId: "idea-forum", title: "Glass lift", content: "See-through walls", tags: ["Approved", "In progress", "Suggestion"],
     });
     expect(cards).toEqual([expect.objectContaining({
       taigaStoryId: 5, taigaRef: 105, kind: "SUGGESTION", statusName: "Planned", threadId: "new-thread-1",
-      channelId: "idea-forum", title: "Glass lift", authorDiscordId: null, authorName: "Maksim",
+      channelId: "idea-forum", title: "Glass lift", authorDiscordId: null, authorName: "Maksim", categoryTagged: true,
     })]);
     expect(port.notify).toHaveBeenCalledWith("notify", expect.objectContaining({ type: "postCreatedFromCard", storyUrl: "https://tree.taiga.invalid/us/105" }));
     expect(port.postCardComment.mock.calls.map(([, sent]) => sent.body)).toEqual(["body a", "body b"]);
@@ -225,7 +236,9 @@ describe("a card made on the board", () => {
 
     await sync.handleWebhook(webhook("change", { description: undefined }), "f1");
 
-    expect(port.createForumPost).toHaveBeenCalledWith(expect.objectContaining({ channelId: "bug-forum", content: "Read in full" }));
+    expect(port.createForumPost).toHaveBeenCalledWith(expect.objectContaining({
+      channelId: "bug-forum", content: "Read in full", tags: ["Approved", "In progress", "Bug"],
+    }));
     expect(cards[0]).toMatchObject({ kind: "BUG", authorName: "Owner" });
   });
 
@@ -416,5 +429,210 @@ describe("reconciling with the board", () => {
     expect(taiga.listUserStoryComments).not.toHaveBeenCalled();
     expect(cards).toHaveLength(1);
     expect(taiga.listEpics).toHaveBeenCalled();
+  });
+});
+
+describe("a card's task list", () => {
+  const taskEvent = (action: "create" | "change" | "delete" = "change", userStory: unknown = { id: 5 }) =>
+    ({ action, type: "task", data: { id: 900, user_story: userStory as number } });
+  const post = { threadId: "thread-1", taigaRef: 12 };
+
+  it("is sent with the first task, edited on a change and removed with the last", async () => {
+    const { sync, taiga, port, cards } = board({ cards: [trackedCard] });
+
+    taiga.listUserStoryTasks.mockResolvedValue([boardTask(1)]);
+    await sync.handleWebhook(taskEvent("create"), "f1");
+    expect(port.upsertTasksMessage).toHaveBeenLastCalledWith(post, null, [boardTask(1)]);
+    expect(cards[0]).toMatchObject({ tasksMessageId: "tasks-message" });
+
+    taiga.listUserStoryTasks.mockResolvedValue([boardTask(1, 5, true)]);
+    await sync.handleWebhook(taskEvent(), "f2");
+    expect(port.upsertTasksMessage).toHaveBeenLastCalledWith(post, "tasks-message", [boardTask(1, 5, true)]);
+
+    taiga.listUserStoryTasks.mockResolvedValue([]);
+    await sync.handleWebhook(taskEvent("delete", 5), "f3");
+    expect(port.deleteTasksMessage).toHaveBeenCalledWith(post, "tasks-message");
+    expect(cards[0]).toMatchObject({ tasksMessageId: null, tasksDigest: null });
+  });
+
+  it("is not edited when nothing it shows has changed", async () => {
+    const { sync, taiga, port } = board({ cards: [trackedCard] });
+    taiga.listUserStoryTasks.mockResolvedValue([boardTask(1)]);
+
+    await Promise.all([sync.handleWebhook(taskEvent(), "f1"), sync.handleWebhook(taskEvent(), "f2")]);
+
+    expect(port.upsertTasksMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends nothing for a card without tasks", async () => {
+    const { sync, port } = board({ cards: [trackedCard] });
+
+    await sync.handleWebhook(taskEvent(), "f1");
+
+    expect(port.upsertTasksMessage).not.toHaveBeenCalled();
+    expect(port.deleteTasksMessage).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["outside any story", taskEvent("change", null), [trackedCard]],
+    ["of an untracked story", taskEvent("change", 999), [trackedCard]],
+    ["of a declined card", taskEvent(), [{ ...trackedCard, declinedAt: new Date() }]],
+  ])("ignores a task %s", async (_label, event, cards) => {
+    const { sync, taiga, port } = board({ cards });
+    taiga.listUserStoryTasks.mockResolvedValue([boardTask(1)]);
+
+    expect(await sync.handleWebhook(event, "f1")).toBe(true);
+
+    expect(port.upsertTasksMessage).not.toHaveBeenCalled();
+    expect(port.createForumPost).not.toHaveBeenCalled();
+  });
+
+  it("keeps the message on record when Discord will not delete it", async () => {
+    const { sync, port, cards } = board({ cards: [{ ...trackedCard, tasksMessageId: "m", tasksDigest: "d" }] });
+    port.deleteTasksMessage.mockResolvedValue(false);
+
+    await sync.handleWebhook(taskEvent("delete"), "f1");
+
+    expect(cards[0]).toMatchObject({ tasksMessageId: "m", tasksDigest: "d" });
+  });
+
+  it("records nothing while the bot is away, so reconcile sends it later", async () => {
+    const { sync, taiga, port, cards } = board({ cards: [trackedCard] });
+    taiga.listUserStoryTasks.mockResolvedValue([boardTask(1)]);
+    taiga.listUserStories.mockResolvedValue([boardStory(5)]);
+    taiga.listProjectTasks.mockResolvedValue([boardTask(1)]);
+    port.upsertTasksMessage.mockRejectedValueOnce(unreachable());
+
+    await expect(sync.handleWebhook(taskEvent(), "f1")).rejects.toThrow(LinkUnavailableError);
+    expect(cards[0]).toMatchObject({ tasksMessageId: null, tasksDigest: null });
+
+    await sync.reconcile();
+    expect(cards[0]).toMatchObject({ tasksMessageId: "tasks-message" });
+  });
+
+  it("is sent with a newly imported card", async () => {
+    const { sync, taiga, port, cards } = board();
+    taiga.listUserStoryTasks.mockResolvedValue([boardTask(1)]);
+
+    await sync.handleWebhook(webhook("create"), "f1");
+
+    expect(port.upsertTasksMessage).toHaveBeenCalledWith({ threadId: "new-thread-1", taigaRef: 105 }, null, [boardTask(1)]);
+    expect(cards[0]).toMatchObject({ tasksMessageId: "tasks-message" });
+  });
+
+  it("is reconciled for every card from one read of the project's tasks", async () => {
+    const other = { ...trackedCard, id: "card-2", taigaStoryId: 6, threadId: "thread-2", tasksMessageId: "stale", tasksDigest: "d" };
+    const { sync, taiga, port } = board({ cards: [trackedCard, other] });
+    taiga.listUserStories.mockResolvedValue([boardStory(5), boardStory(6)]);
+    taiga.listProjectTasks.mockResolvedValue([boardTask(1), boardTask(2), { ...boardTask(3), userStoryId: null as never }]);
+
+    await sync.reconcile();
+
+    expect(taiga.listProjectTasks).toHaveBeenCalledTimes(1);
+    expect(taiga.listUserStoryTasks).not.toHaveBeenCalled();
+    expect(port.upsertTasksMessage.mock.calls).toEqual([[post, null, [boardTask(1), boardTask(2)]]]);
+    expect(port.deleteTasksMessage).toHaveBeenCalledWith({ threadId: "thread-2", taigaRef: 12 }, "stale");
+  });
+
+  it("is left alone when the tasks cannot be read, without stopping the sweep", async () => {
+    const { sync, taiga, port } = board({ cards: [{ ...trackedCard, tasksMessageId: "m", tasksDigest: "d" }] });
+    taiga.listUserStories.mockResolvedValue([boardStory(5)]);
+    taiga.listProjectTasks.mockRejectedValue(new Error("Taiga hiccup"));
+
+    await sync.reconcile();
+
+    expect(port.deleteTasksMessage).not.toHaveBeenCalled();
+    expect(taiga.listEpics).toHaveBeenCalled();
+  });
+
+  it("is not read while the board is down or the bot is away", async () => {
+    const down = board({ cards: [trackedCard] });
+    down.taiga.listUserStories.mockRejectedValue(new Error("Taiga is down"));
+    await down.sync.reconcile();
+    expect(down.taiga.listProjectTasks).not.toHaveBeenCalled();
+
+    const away = board({ cards: [trackedCard] });
+    away.taiga.listUserStories.mockResolvedValue([boardStory(5)]);
+    away.taiga.listUserStoryComments.mockResolvedValue([comment("a")]);
+    away.port.postCardComment.mockRejectedValue(unreachable());
+    await away.sync.reconcile();
+    expect(away.taiga.listProjectTasks).not.toHaveBeenCalled();
+  });
+});
+
+describe("the category tag on a tracked post", () => {
+  const post = { channelId: "bug-forum", threadId: "thread-1", taigaRef: 12 };
+  const newThread = { threadId: "thread-1", parentId: "bug-forum", guildId: "guild", name: "Stuck", createdAt: new Date() };
+
+  it("is added to an existing post once", async () => {
+    const tagged = { ...trackedCard, id: "card-2", taigaStoryId: 6, threadId: "thread-2", categoryTagged: true };
+    const { sync, taiga, port, cards } = board({ cards: [trackedCard, tagged] });
+    taiga.listUserStories.mockResolvedValue([boardStory(5), boardStory(6)]);
+
+    await sync.reconcile();
+    await sync.reconcile();
+
+    expect(port.addPostTags.mock.calls).toEqual([[post, ["Bug"]]]);
+    expect(cards[0]).toMatchObject({ categoryTagged: true });
+  });
+
+  it.each([
+    ["the bot is away", () => Promise.reject(unreachable())],
+    ["Discord fails", () => Promise.resolve(false)],
+  ])("is tried again after %s", async (_label, fail) => {
+    const { sync, taiga, port, cards } = board({ cards: [trackedCard] });
+    taiga.listUserStories.mockResolvedValue([boardStory(5)]);
+    port.addPostTags.mockImplementationOnce(fail);
+
+    await sync.reconcile();
+    expect(cards[0]).toMatchObject({ categoryTagged: false });
+
+    await sync.reconcile();
+    expect(cards[0]).toMatchObject({ categoryTagged: true });
+  });
+
+  it("stops the rest of the Discord work when the bot is away", async () => {
+    const { sync, taiga, port } = board({ cards: [trackedCard] });
+    taiga.listUserStories.mockResolvedValue([boardStory(5), boardStory(1)]);
+    port.addPostTags.mockRejectedValue(unreachable());
+
+    await sync.reconcile();
+
+    expect(port.createForumPost).not.toHaveBeenCalled();
+    expect(taiga.listUserStoryComments).not.toHaveBeenCalled();
+    expect(taiga.listProjectTasks).not.toHaveBeenCalled();
+  });
+
+  it("leaves declined cards and ones being deleted alone", async () => {
+    const { sync, taiga, port } = board({
+      cards: [
+        { ...trackedCard, declinedAt: new Date() },
+        { ...trackedCard, id: "card-2", taigaStoryId: 6, threadId: "thread-2", deleting: true },
+      ],
+    });
+    taiga.listUserStories.mockResolvedValue([boardStory(5), boardStory(6)]);
+
+    await sync.reconcile();
+
+    expect(port.addPostTags).not.toHaveBeenCalled();
+  });
+
+  it("is added straight away to a member's new post", async () => {
+    const { sync, port, cards } = board();
+
+    await sync.handleThreadCreated(newThread);
+
+    expect(port.addPostTags).toHaveBeenCalledWith({ ...post, taigaRef: 177 }, ["Bug"]);
+    expect(cards[0]).toMatchObject({ categoryTagged: true });
+  });
+
+  it("waits for reconcile if the bot drops while a new post is being handled", async () => {
+    const { sync, port, cards } = board();
+    port.addPostTags.mockRejectedValue(unreachable());
+
+    await sync.handleThreadCreated(newThread);
+
+    expect(cards[0]).toMatchObject({ categoryTagged: false });
+    expect(port.notify).toHaveBeenCalledWith("notify", expect.objectContaining({ type: "cardCreated" }));
   });
 });

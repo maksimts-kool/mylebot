@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  DECLINED_TAGS, ForumTag, INITIAL_COLUMN, KNOWN_COLUMNS, TaigaColumn, TaigaTag,
-  isKnownColumn, isShippedColumn, kindForTaigaTags, normalizeTaigaTags, shouldArchiveForColumn,
+  DECLINED_TAGS, ForumCategoryTag, ForumTag, INITIAL_COLUMN, KNOWN_COLUMNS, KNOWN_FORUM_TAGS, TaigaColumn, TaigaTag,
+  categoryForumTagForKind, isKnownColumn, isShippedColumn, kindForTaigaTags, normalizeTaigaTags, shouldArchiveForColumn,
   shouldImportFromColumn, tagsForColumn, taigaTagForKind,
 } from "../../src/features/taiga/domain/mapping.js";
 
@@ -94,5 +94,16 @@ describe("importable columns", () => {
     for (const column of [TaigaColumn.IN_GAME, "in GAME", "Backlog", "", null, undefined]) {
       expect(shouldImportFromColumn(column)).toBe(false);
     }
+  });
+});
+
+describe("forum category tags", () => {
+  it("names the category for each kind", () => {
+    expect(categoryForumTagForKind("BUG")).toBe("Bug");
+    expect(categoryForumTagForKind("SUGGESTION")).toBe("Suggestion");
+  });
+
+  it("stays out of the tags a column change replaces", () => {
+    for (const category of Object.values(ForumCategoryTag)) expect(KNOWN_FORUM_TAGS).not.toContain(category);
   });
 });

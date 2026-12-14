@@ -21,6 +21,11 @@ export function nextAppliedTags(currentIds: string[], stateIds: string[], manage
   return [...new Set([...stateIds, ...preserved])].slice(0, MAX_APPLIED_TAGS);
 }
 
+/** Appends tags without evicting any: at the five-tag ceiling the newcomers are the ones left out. */
+export function withAddedTags(currentIds: string[], extraIds: string[]): string[] {
+  return [...new Set([...currentIds, ...extraIds])].slice(0, MAX_APPLIED_TAGS);
+}
+
 export async function fetchForumChannel(client: Client, channelId: string): Promise<ForumChannel | null> {
   if (!channelId) return null;
   const channel = await client.channels.fetch(channelId).catch(() => null);
@@ -62,5 +67,26 @@ export async function applyForumState(
   if (current.join() !== [...desiredIds].sort().join()) await thread.setAppliedTags(desiredIds);
 
   if (state.archived) await thread.setArchived(true);
+  return { missing };
+}
+
+/** Adds tags to a post, leaving it completely alone when there is nothing to add. */
+export async function addForumTags(
+  thread: AnyThreadChannel,
+  forum: ForumChannel,
+  tagNames: string[],
+): Promise<{ missing: string[] }> {
+  const { ids, missing } = resolveTagIds(forum, tagNames);
+  const current = [...thread.appliedTags];
+  const desired = withAddedTags(current, ids);
+  if (desired.length === current.length) return { missing };
+
+  const wasArchived = thread.archived ?? false;
+  if (wasArchived) await thread.setArchived(false);
+  try {
+    await thread.setAppliedTags(desired);
+  } finally {
+    if (wasArchived) await thread.setArchived(true).catch(() => undefined);
+  }
   return { missing };
 }

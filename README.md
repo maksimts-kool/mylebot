@@ -7,7 +7,7 @@ A Discord bot for the MyLE Roblox group. It tracks staff play sessions, logs Ado
 - **Session tracking** — Roblox servers report who is playing; the bot records each shift in PostgreSQL and posts it to Discord.
 - **Leaderboards and history** — time per staff member by week, month, or year.
 - **Adonis command logs** — every staff command, grouped per Roblox server, with a button to take someone's command access away for 15 minutes.
-- **Taiga sync** — bug-report and suggestion forum posts become Taiga cards, tagged Taiga cards become forum posts, moving a card retags the post, and card comments are copied into it.
+- **Taiga sync** — bug-report and suggestion forum posts become Taiga cards, tagged Taiga cards become forum posts, moving a card retags the post, and card comments and tasks are shown in it.
 - **Verification cleanup** — reminds unverified members and removes them after 30 days.
 - **Portal endpoints** — lets the store-owners portal send DMs and list verified members.
 
@@ -80,16 +80,20 @@ The bot needs **View Channel**, **Send Messages**, **Embed Links**, and **Read M
 | Feature | Extra Discord setup |
 | --- | --- |
 | Verification | **Server Members Intent**, **Kick Members**, bot role above `Unverified`. |
-| Taiga | **Message Content Intent**; **Send Messages** (creates posts), **Send Messages in Threads**, and **Manage Threads** in both forums; forum tags `New`, `Approved`, `In progress`, `Declined`. |
+| Taiga | **Message Content Intent**; **Send Messages** (creates posts), **Send Messages in Threads**, and **Manage Threads** in both forums; forum tags `New`, `Approved`, `In progress`, `Declined`, plus `Bug` and `Suggestion` for posts made from cards. |
 | Command logs | **Create Public Threads**, **Send Messages in Threads**, **Manage Threads**. |
 
 ### Taiga
 
 Add a webhook in Taiga (*Project settings → Integrations → Webhooks*) pointing at `https://<your-host>/v1/taiga/webhook`, with the same secret as `TAIGA_WEBHOOK_SECRET`. The board needs the columns `Suggested`, `Planned`, `In progress`, `Done`, and `In game`. Only forum posts created after you switch the integration on become cards.
 
+Every tracked post also gets its forum's `Bug` or `Suggestion` tag, matched in any letter case. This happens once per post, without removing other tags, so a forum that lacks the tag at that moment is not revisited.
+
 The other direction works by card tag. A card tagged `bug` or `suggestion` (not both) in `Suggested`, `Planned`, `In progress`, or `Done` gets a post in the matching forum, with the card's description and the column's tags. This includes cards that were on the board before the integration was switched on. Cards in `In game` are skipped.
 
-Comments on a card that has a post are copied into the post with the commenter's name, including comments written before the card was linked. **Everyone who can read the forum can read them**, so keep private notes off these cards. Later edits and deletions of a comment are not copied. Neither posts nor comments link back to Taiga.
+Comments on a card that has a post are copied into the post with the commenter's name, including comments written before the card was linked. **Everyone who can read the forum can read them**, so keep private notes off these cards. Later edits and deletions of a comment are not copied.
+
+A post whose card has tasks also shows one task list, `Tasks (done/total)`, with each task's status. The bot edits it as tasks change and removes it when the card has none left. Task titles are visible to everyone who can read the forum. Nothing the bot posts from the board links back to Taiga.
 
 ## Roblox setup
 

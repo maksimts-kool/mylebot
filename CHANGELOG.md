@@ -4,7 +4,8 @@ All notable changes are recorded here.
 
 ## Unreleased
 
-_Nothing yet._
+- Tracked posts now get the forum's `Bug` or `Suggestion` tag, matched in any letter case: new posts, whether made from a Taiga card or by a member, straight away, and existing ones, including those made before this update, on the next reconcile. Tags already on a post are never removed, and each post is tagged only once, so add both tags to the forums before updating.
+- Added a task list to forum posts. Once a tracked card has a task, its post shows one `Tasks (done/total)` message with each task and its status, and the bot edits that message as tasks change and removes it when the last task goes. The first reconcile after updating adds it to every tracked post whose card has tasks, so task titles become visible in the forum.
 
 ## 0.17.1 - 2026-12-14
 

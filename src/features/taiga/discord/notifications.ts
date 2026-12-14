@@ -7,7 +7,8 @@ import { errorType } from "../../../core/errors.js";
 import { appLogger } from "../../../core/logger.js";
 import { TaigaColumn, sameName } from "../domain/mapping.js";
 import { discordThreadUrl, formatTaigaComment } from "../domain/story.js";
-import type { CardView, ForumCommentInput, TaigaNotice } from "../link.js";
+import { formatTaskList } from "../domain/tasks.js";
+import type { CardView, ForumCommentInput, TaigaNotice, TaigaTaskView } from "../link.js";
 
 const COLUMN_COLOR: Record<string, number> = {
   [TaigaColumn.SUGGESTED]: 0x3b82f6,
@@ -20,6 +21,8 @@ const DECLINED_COLOR = 0xef4444;
 const REMOVED_COLOR = 0x6b7280;
 const EPIC_COLOR = 0x8b5cf6;
 const COMMENT_COLOR = 0x3b82f6;
+const TASKS_OPEN_COLOR = 0x3b82f6;
+const TASKS_DONE_COLOR = 0x22c55e;
 
 function columnColor(columnName: string): number {
   const match = Object.entries(COLUMN_COLOR).find(([name]) => sameName(name, columnName));
@@ -42,6 +45,15 @@ export function renderCommentEmbed(comment: ForumCommentInput): EmbedBuilder {
     .setDescription(formatTaigaComment(comment.body))
     .setColor(COMMENT_COLOR)
     .setTimestamp(comment.createdAt);
+}
+
+/** The card's task list as it appears in the forum post. Carries no link to the board. */
+export function renderTasksEmbed(tasks: TaigaTaskView[]): EmbedBuilder {
+  const { title, description, allDone } = formatTaskList(tasks);
+  return new EmbedBuilder()
+    .setTitle(title)
+    .setDescription(description)
+    .setColor(allDone ? TASKS_DONE_COLOR : TASKS_OPEN_COLOR);
 }
 
 function forumButton(card: CardView): ButtonBuilder {

@@ -21,6 +21,15 @@ export const ForumTag = {
   DECLINED: "Declined",
 } as const;
 
+/**
+ * The forums' own category tags, put on posts made from cards. Deliberately not
+ * part of `ForumTag`: the bot adds one once and a column change leaves it alone.
+ */
+export const ForumCategoryTag = {
+  BUG: "Bug",
+  SUGGESTION: "Suggestion",
+} as const;
+
 /** The Taiga card tags that say which forum a card belongs in. */
 export const TaigaTag = {
   BUG: "bug",
@@ -89,6 +98,10 @@ export function normalizeTaigaTags(raw: unknown): string[] {
     const trimmed = typeof name === "string" ? name.trim() : "";
     return trimmed ? [trimmed] : [];
   });
+}
+
+export function categoryForumTagForKind(kind: "BUG" | "SUGGESTION"): string {
+  return kind === "BUG" ? ForumCategoryTag.BUG : ForumCategoryTag.SUGGESTION;
 }
 
 export function taigaTagForKind(kind: "BUG" | "SUGGESTION"): string {

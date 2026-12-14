@@ -1,4 +1,5 @@
 import type { TaigaCard } from "@prisma/client";
+import type { TaigaTaskView } from "./domain/tasks.js";
 import type { TaigaSettings } from "./service/settings.js";
 
 /**
@@ -8,6 +9,8 @@ import type { TaigaSettings } from "./service/settings.js";
  * the board, retags them, forwards card comments and narrates the board in the
  * notifications channel.
  */
+
+export type { TaigaTaskView };
 
 export const TAIGA_PORT = "taiga";
 
@@ -64,10 +67,22 @@ export interface TaigaBotPort {
    * forum missing tags, is logged on the bot's side and is not an error.
    */
   applyPostState(card: Pick<CardView, "channelId" | "threadId" | "taigaRef">, state: ForumState): Promise<void>;
+  /**
+   * Adds tags to a post without removing any. False only when Discord failed
+   * and it is worth trying again; a post that is gone counts as done.
+   */
+  addPostTags(card: Pick<CardView, "channelId" | "threadId" | "taigaRef">, tags: string[]): Promise<boolean>;
   /** Opens a forum post. Null when Discord refused; the reason is logged on the bot's side. */
   createForumPost(input: CreateForumPostInput): Promise<CreatedForumPost | null>;
   /** Returns the new message's id, or null when the post is gone or Discord refused. */
   postCardComment(card: Pick<CardView, "threadId" | "taigaRef">, comment: ForumCommentInput): Promise<string | null>;
+  /**
+   * Edits the post's task list, or sends it when there is none. Returns the
+   * message's id, or null when the post is gone or Discord refused.
+   */
+  upsertTasksMessage(card: Pick<CardView, "threadId" | "taigaRef">, messageId: string | null, tasks: TaigaTaskView[]): Promise<string | null>;
+  /** True once the message is gone, however that happened. */
+  deleteTasksMessage(card: Pick<CardView, "threadId" | "taigaRef">, messageId: string): Promise<boolean>;
   /** Posts one line to the notifications channel. Never throws for Discord's reasons. */
   notify(channelId: string, notice: TaigaNotice): Promise<void>;
 }

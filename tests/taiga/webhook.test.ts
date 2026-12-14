@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
-  changedColumn, currentColumn, hasNewComment, storyTags, taigaWebhookSchema, verifyTaigaSignature,
+  changedColumn, currentColumn, hasNewComment, storyTags, taigaWebhookSchema, taskStoryId, verifyTaigaSignature,
   webhookActorName, webhookFingerprint,
 } from "../../src/features/taiga/domain/webhook.js";
 
@@ -171,5 +171,20 @@ describe("comment detection", () => {
   it("only counts change deliveries", () => {
     expect(withChange({ comment: "x" }, "create")).toBe(false);
     expect(withChange({ comment: "x" }, "delete")).toBe(false);
+  });
+});
+
+describe("task deliveries", () => {
+  const parse = (data: Record<string, unknown>) =>
+    taigaWebhookSchema.parse({ action: "change", type: "task", data: { id: 1, ...data } });
+
+  it("finds the story whether it is a number or an object", () => {
+    expect(taskStoryId(parse({ user_story: 77 }))).toBe(77);
+    expect(taskStoryId(parse({ user_story: { id: 77, ref: 3, subject: "Doors" } }))).toBe(77);
+  });
+
+  it("has none for a task outside any story", () => {
+    expect(taskStoryId(parse({ user_story: null }))).toBeNull();
+    expect(taskStoryId(parse({}))).toBeNull();
   });
 });

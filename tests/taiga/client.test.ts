@@ -203,3 +203,34 @@ describe("Taiga story details and comments", () => {
     expect(paginationHeader).toBe("True");
   });
 });
+
+describe("Taiga tasks", () => {
+  beforeEach(() => {
+    handlers["/auth"] = () => json({ auth_token: "token-1", refresh: "refresh-1" });
+    handlers["/projects/by_slug"] = () => json({ id: 42 });
+  });
+
+  it("lists a story's tasks in board order", async () => {
+    let paginationHeader: string | null = null;
+    handlers["/tasks?user_story=555"] = (_url, init) => {
+      paginationHeader = new Headers(init.headers).get("x-disable-pagination");
+      return json([
+        { id: 2, ref: 11, subject: "Second", us_order: 20, user_story: 555, status_extra_info: { name: "Closed", is_closed: true } },
+        { id: 3, user_story: { id: 555 }, status_extra_info: null, is_closed: true },
+        { id: 1, ref: 10, subject: "First", us_order: 10, user_story: 555, status_extra_info: { name: "New", is_closed: false } },
+      ]);
+    };
+
+    expect(await new TaigaClient(config).listUserStoryTasks(555)).toEqual([
+      { id: 1, ref: 10, subject: "First", statusName: "New", isClosed: false, order: 10, userStoryId: 555 },
+      { id: 2, ref: 11, subject: "Second", statusName: "Closed", isClosed: true, order: 20, userStoryId: 555 },
+      { id: 3, ref: 0, subject: "", statusName: null, isClosed: true, order: Number.MAX_SAFE_INTEGER, userStoryId: 555 },
+    ]);
+    expect(paginationHeader).toBe("True");
+  });
+
+  it("lists the whole project's tasks, including those outside a story", async () => {
+    handlers["/tasks?project=42"] = () => json([{ id: 1, user_story: null }]);
+    expect(await new TaigaClient(config).listProjectTasks()).toEqual([expect.objectContaining({ id: 1, userStoryId: null })]);
+  });
+});
