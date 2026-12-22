@@ -4,7 +4,7 @@ All notable changes are recorded here.
 
 ## Unreleased
 
-_Nothing yet._
+- Redesigned the DMs the store-owners portal sends. The portal can now add fields (store, version, reason) and an **Open in portal** button, and `POST /internal/notify` answers with the recipient's Discord name so the portal can log who each DM went to. Everything new is optional, so the current portal keeps working. Deploy this before the redesigned portal, or its DMs arrive without those details.
 
 ## 0.17.2 - 2026-12-14
 

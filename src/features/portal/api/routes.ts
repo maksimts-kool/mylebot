@@ -3,20 +3,35 @@ import { z } from "zod";
 import type { Config } from "../../../core/config.js";
 import { describeRequest, secretMatches } from "../../../core/http.js";
 
+const UPLOADER = "{{uploader}}";
+
 // Payload for the store-owners site's DM notification endpoint.
 const notifySchema = z.object({
   discordId: z.string().regex(/^\d{5,25}$/, "discordId must be a Discord snowflake"),
   title: z.string().min(1).max(256),
   message: z.string().min(1).max(2000),
-  // When the message contains {{uploader}}, the bot resolves this Discord ID
-  // through Bloxlink and substitutes the Roblox username (without rank).
+  // When the message or a field value contains {{uploader}}, the bot resolves
+  // this Discord ID through Bloxlink and substitutes the Roblox username
+  // (without rank).
   uploaderDiscordId: z.string().regex(/^\d{5,25}$/, "uploaderDiscordId must be a Discord snowflake").optional(),
   color: z.number().int().min(0).max(0xffffff).optional(),
-  url: z.string().url().optional(),
+  // Opens the page the DM is about: the title links to it, and so does the button.
+  url: z.url({ protocol: /^https?$/ }).optional(),
+  // Facts about the store or file, shown as a block under the message.
+  fields: z.array(z.object({
+    name: z.string().min(1).max(256),
+    value: z.string().min(1).max(1024),
+    inline: z.boolean().optional(),
+  })).max(10).optional(),
+  // Label of the link button under the DM. Ignored without a url.
+  buttonLabel: z.string().min(1).max(80).optional(),
 });
 
 export type DirectMessageInput = z.infer<typeof notifySchema>;
-export type DirectMessageResult = { ok: true } | { ok: false; status?: number; error?: string };
+/** `recipientName` is the Discord name the DM went to, for the site's own log. */
+export type DirectMessageResult =
+  | { ok: true; recipientName?: string }
+  | { ok: false; status?: number; error?: string; recipientName?: string };
 export type SendDirectMessage = (input: DirectMessageInput) => Promise<DirectMessageResult>;
 export type ResolveRobloxUsername = (discordId: string) => Promise<string | null>;
 export interface VerifiedGuildMember {
@@ -52,17 +67,25 @@ export function portalRoutes({
         return reply.code(401).send({ error: "invalid_authentication" });
       }
       const input = notifySchema.parse(request.body);
-      const uploaderName = input.uploaderDiscordId && input.message.includes("{{uploader}}")
+      const namesUploader = [input.message, ...(input.fields ?? []).map((field) => field.value)]
+        .some((text) => text.includes(UPLOADER));
+      const uploaderName = (input.uploaderDiscordId && namesUploader
         ? await resolveRobloxUsername(input.uploaderDiscordId)
-        : null;
-      const message = input.message.replaceAll("{{uploader}}", uploaderName ?? "A store owner");
-      const result = await sendDirectMessage({ ...input, message });
+        : null) ?? "A store owner";
+      const result = await sendDirectMessage({
+        ...input,
+        message: input.message.replaceAll(UPLOADER, () => uploaderName),
+        ...(input.fields
+          ? { fields: input.fields.map((field) => ({ ...field, value: field.value.replaceAll(UPLOADER, () => uploaderName) })) }
+          : {}),
+      });
+      const recipient = result.recipientName ? { recipientName: result.recipientName } : {};
       if (!result.ok) {
         describeRequest(request, { did: `could not send the DM (${result.error ?? "dm_failed"})` });
-        return reply.code(result.status ?? 502).send({ error: result.error ?? "dm_failed" });
+        return reply.code(result.status ?? 502).send({ error: result.error ?? "dm_failed", ...recipient });
       }
       describeRequest(request, { did: `sent the DM "${input.title}"` });
-      return reply.code(200).send({ status: "sent" });
+      return reply.code(200).send({ status: "sent", ...recipient });
     });
 
     // Internal lookup for the store-owners portal. The value is a Roblox username

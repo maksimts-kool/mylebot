@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { loadConfig, type Config } from "../../src/core/config.js";
 import { buildHttpServer } from "../../src/core/http.js";
 import { portalRoutes, type PortalRouteOptions } from "../../src/features/portal/api/routes.js";
+import { renderDirectMessage } from "../../src/features/portal/discord/direct-message.js";
 
 const baseEnv = {
   LOG_LEVEL: "silent",
@@ -150,5 +151,72 @@ describe("site notify endpoint", () => {
     });
     expect(response.statusCode).toBe(422);
     expect(response.json()).toMatchObject({ error: "dms_closed" });
+  });
+
+  const notify = (app: FastifyInstance, payload: object) => app.inject({
+    method: "POST",
+    url: "/internal/notify",
+    headers: { authorization: `Bearer ${baseEnv.SITE_NOTIFY_SECRET}` },
+    payload,
+  });
+
+  it("passes fields and the button through, and names the uploader inside a field", async () => {
+    const send = vi.fn().mockResolvedValue({ ok: true, recipientName: "Mall Boss" });
+    const app = await buildApp({ sendDirectMessage: send, resolveRobloxUsername: async () => "Mall$&Builder" });
+    const response = await notify(app, {
+      ...validBody,
+      url: "https://mall.example/stores/A1",
+      buttonLabel: "Open in portal",
+      uploaderDiscordId: "700413620319813684",
+      fields: [{ name: "Store", value: "A1", inline: true }, { name: "Uploaded by", value: "{{uploader}}" }],
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ status: "sent", recipientName: "Mall Boss" });
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      buttonLabel: "Open in portal",
+      fields: [{ name: "Store", value: "A1", inline: true }, { name: "Uploaded by", value: "Mall$&Builder" }],
+    }));
+  });
+
+  it("tells the site who a failed DM was meant for", async () => {
+    const app = await buildApp({
+      sendDirectMessage: async () => ({ ok: false, status: 422, error: "dms_closed", recipientName: "Mall Boss" }),
+    });
+    const response = await notify(app, validBody);
+    expect(response.statusCode).toBe(422);
+    expect(response.json()).toEqual({ error: "dms_closed", recipientName: "Mall Boss" });
+  });
+
+  it.each([
+    ["a non-web link", { url: "javascript:alert(1)" }],
+    ["an empty field", { fields: [{ name: "Reason", value: "" }] }],
+    ["too many fields", { fields: Array.from({ length: 11 }, () => ({ name: "a", value: "b" })) }],
+  ])("rejects %s", async (_what, extra) => {
+    const send = vi.fn();
+    const app = await buildApp({ sendDirectMessage: send });
+    expect((await notify(app, { ...validBody, ...extra })).statusCode).toBe(400);
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe("site DM layout", () => {
+  const base = { discordId: "123456789012345678", title: "Hello", message: "A message" };
+
+  it("renders the original payload as a plain embed", () => {
+    const { embeds, components } = renderDirectMessage(base);
+    expect(embeds[0]!.toJSON()).toEqual({ title: "Hello", description: "A message" });
+    expect(components).toEqual([]);
+  });
+
+  it("adds fields and a link button", () => {
+    const { embeds, components } = renderDirectMessage({
+      ...base, url: "https://mall.example/stores/A1", buttonLabel: "Open in portal", fields: [{ name: "Store", value: "A1" }],
+    });
+    expect(embeds[0]!.toJSON().fields).toEqual([{ name: "Store", value: "A1", inline: false }]);
+    expect(components[0]!.toJSON().components[0]).toMatchObject({ label: "Open in portal", url: "https://mall.example/stores/A1" });
+  });
+
+  it("draws no button without a link", () => {
+    expect(renderDirectMessage({ ...base, buttonLabel: "Open in portal" }).components).toEqual([]);
   });
 });
