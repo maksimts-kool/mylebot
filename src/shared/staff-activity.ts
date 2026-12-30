@@ -34,7 +34,7 @@ export const NO_COMMAND_ACTIVITY: CommandActivity = { total: 0, highestRisk: nul
  *
  * The window is half-open at neither end: a command run at the very instant a
  * shift started or ended belongs to it. Command records are kept for
- * `PROCESSED_EVENT_RETENTION_DAYS` while sessions are kept for a year, so an
+ * `PROCESSED_EVENT_RETENTION_DAYS` while sessions are kept for good, so an
  * old shift answers "nothing" here because its records are gone, not because
  * nothing happened. Anything reading this must treat an empty summary as
  * "nothing to show" rather than printing a zero.

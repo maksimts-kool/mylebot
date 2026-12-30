@@ -94,7 +94,7 @@ export interface SessionsServerPort {
   liveRoster(): Promise<LiveSession[]>;
   /** One session for the "More info" button. Throws when it is gone. */
   sessionDetails(sessionId: string): Promise<SessionDetail>;
-  /** A tracked identity's sessions, newest first, or null when it is gone. */
+  /** A tracked identity's sessions from the current calendar year, newest first, or null when it is gone. */
   history(identityId: string): Promise<SessionHistory | null>;
   /** A completed session that may be managed by hand. Throws when it may not. */
   manageableSession(sessionId: string): Promise<ManagedSession>;
@@ -171,6 +171,9 @@ export type BadgeDm = {
   activeMs: number;
 };
 
+/** What decides a member's access level: their roles, and whether they administer the server. */
+export type MemberAccess = { roleIds: string[]; administrator: boolean };
+
 /** What the server half asks of Discord for this feature. */
 export interface SessionsBotPort {
   /** Edits the message the session owns in `channelId`, or posts a new one. */
@@ -183,4 +186,6 @@ export interface SessionsBotPort {
    * throws and the awards stay owed.
    */
   sendBadgeDm(dm: BadgeDm): Promise<"sent" | "unreachable" | "skipped">;
+  /** A member's current roles, or null when they are not in the server. Any other failure throws. */
+  memberAccess(discordUserId: string): Promise<MemberAccess | null>;
 }

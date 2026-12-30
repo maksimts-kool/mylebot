@@ -13,7 +13,9 @@ const PAGE_SIZE = 10;
 
 /**
  * The date range of a leaderboard period. A period never starts before the
- * first recorded session, so "this year" does not claim months nobody tracked.
+ * first recorded session, so "this year" does not claim months nobody tracked,
+ * nor before the current year, which is all Discord shows: the week New Year
+ * falls in starts on January 1.
  */
 export function presetDates(
   config: Config,
@@ -23,7 +25,7 @@ export function presetDates(
 ): { startDate: string; endDate: string } {
   const today = DateTime.fromJSDate(now).setZone(config.REPORT_TIMEZONE);
   const unit = period === "week" || period === "year" ? period : "month";
-  let start = today.startOf(unit);
+  let start = DateTime.max(today.startOf(unit), today.startOf("year"));
   const end = today.endOf(unit);
   if (firstRecorded) {
     const first = DateTime.fromJSDate(firstRecorded).setZone(config.REPORT_TIMEZONE).startOf("day");

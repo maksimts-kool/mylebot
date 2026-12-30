@@ -1,9 +1,7 @@
-import { DateTime } from "luxon";
 import type { SegmentLike } from "./accounting.js";
 import { totalsForPeriod } from "./accounting.js";
 
 export const MINIMUM_SESSION_MILLISECONDS = 60_000;
-export const SESSION_RETENTION_YEARS = 1;
 
 /**
  * The sweep runs every 15 seconds. A live session this far past its heartbeat
@@ -20,6 +18,17 @@ export const SWEEP_GRACE_MS = 60_000;
 export const ANNOUNCEMENT_RETENTION_MILLISECONDS = 5 * 60_000;
 
 /**
+ * How long somebody has to have stopped being staff before everything held
+ * about them is deleted. Leaving the group by mistake, or a role that drops off
+ * for an hour, must not cost anybody their history.
+ */
+export const FORMER_STAFF_GRACE_MILLISECONDS = 24 * 60 * 60_000;
+
+export function formerStaffRemovalDue(since: Date, now: Date): boolean {
+  return now.getTime() - since.getTime() >= FORMER_STAFF_GRACE_MILLISECONDS;
+}
+
+/**
  * How far back the pass that runs when the bot's gateway comes up re-renders
  * finished session records.
  *
@@ -27,8 +36,8 @@ export const ANNOUNCEMENT_RETENTION_MILLISECONDS = 5 * 60_000;
  * while the bot could not show it: the server half ended the shift during a bot
  * outage, or the startup sweep ended it before the gateway was ready. Either
  * way the row was written then, so its `updatedAt` says so. Re-editing every
- * record of the past year on each restart bought nothing but a burst of
- * Discord calls; a bot outage longer than this is what the narrower pass gives up.
+ * record on file on each restart bought nothing but a burst of Discord calls;
+ * a bot outage longer than this is what the narrower pass gives up.
  */
 export const RESTORE_WINDOW_MILLISECONDS = 7 * 24 * 60 * 60_000;
 
@@ -79,8 +88,4 @@ export function recordedTimeMeetsSessionMinimum(active: number | bigint, inactiv
 export function sessionMeetsMinimum(session: SessionTimingLike, now = new Date()): boolean {
   const end = session.endedAt ?? now;
   return totalsForPeriod(session.segments, session.startedAt, end, end).totalMs >= MINIMUM_SESSION_MILLISECONDS;
-}
-
-export function sessionRetentionCutoff(now = new Date()): Date {
-  return DateTime.fromJSDate(now).minus({ years: SESSION_RETENTION_YEARS }).toJSDate();
 }

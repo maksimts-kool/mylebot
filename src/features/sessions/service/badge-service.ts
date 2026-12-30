@@ -2,7 +2,7 @@ import type { BadgeAward, Prisma } from "@prisma/client";
 import type { Config } from "../../../core/config.js";
 import type { Db } from "../../../core/db.js";
 import {
-  hoursBadgesEarned, monthlyAwards, monthRange, monthsToAward, veteranDue,
+  hoursBadgesEarned, monthlyAwards, monthRange, monthsToAward, veteranActiveSince, veteranDue,
 } from "../domain/badges.js";
 import { recordedTimeMeetsSessionMinimum } from "../domain/policy.js";
 import { buildLeaderboard } from "../domain/reporting.js";
@@ -12,6 +12,20 @@ const SETTINGS_ID = "global";
 
 /** How many owed DMs one pass hands out. Each is its own Discord call. */
 export const BADGE_NOTIFY_BATCH = 25;
+
+/** How many sessions one credit query covers, so no list outgrows a statement's parameters. */
+export const CREDIT_SYNC_BATCH = 1_000;
+
+/** How far a credit pass looks back past the previous one, for writes that were still committing. */
+const CREDIT_SYNC_OVERLAP_MS = 10 * 60_000;
+
+type SettledSession = {
+  id: string;
+  deletedAt: Date | null;
+  activeMilliseconds: bigint;
+  inactiveMilliseconds: bigint;
+  identity: { robloxUserId: bigint };
+};
 
 export type { BadgeStanding };
 
@@ -32,13 +46,14 @@ export async function purgeBadges(tx: Prisma.TransactionClient, robloxUserId: bi
  * Everything counts from each member's first tracked shift, including shifts
  * from before badges existed.
  *
- * Hours are counted from per-session credits rather than from the sessions
- * themselves, because sessions are deleted after a year and the hours they
- * earned must not go with them. A credit follows its session while the session
- * exists — an edit changes it, a removal drops it — and stays once retention
- * has deleted the session.
+ * Hours are counted from per-session credits rather than by adding up every
+ * session on each pass. A credit follows its session: an edit changes it, a
+ * removal drops it.
  */
 export class BadgeService {
+  /** When the last complete credit pass began. Null until this process has made one. */
+  private creditsSyncedAt: Date | null = null;
+
   constructor(private readonly db: Db, private readonly config: Config) {}
 
   /** How far the monthly ranking has got. The row is created the first time it is asked for. */
@@ -55,7 +70,7 @@ export class BadgeService {
   async award(now = new Date()): Promise<number> {
     const settings = await this.settings(now);
     await this.syncProgress();
-    await this.syncCredits();
+    await this.syncCredits(now);
     let awarded = await this.awardHours();
     awarded += await this.awardVeteran(now);
     awarded += await this.awardMonths(settings.monthsAwardedThrough, now);
@@ -86,16 +101,36 @@ export class BadgeService {
     if (missing.length) await this.db.badgeProgress.createMany({ data: missing, skipDuplicates: true });
   }
 
-  /** Brings every credit in line with the settled session it came from, however old. */
-  private async syncCredits(): Promise<void> {
-    const sessions = await this.db.session.findMany({
-      where: { state: "ENDED" },
-      select: {
-        id: true, deletedAt: true, activeMilliseconds: true, inactiveMilliseconds: true,
-        identity: { select: { robloxUserId: true } },
-      },
-    });
-    if (!sessions.length) return;
+  /**
+   * Brings every credit in line with the settled session it came from, however
+   * old. Sessions are never deleted for their age, so only the first pass after
+   * a start reads them all; later ones read what changed since.
+   */
+  private async syncCredits(now: Date): Promise<void> {
+    const changedSince = this.creditsSyncedAt && new Date(this.creditsSyncedAt.getTime() - CREDIT_SYNC_OVERLAP_MS);
+    let after: string | null = null;
+    for (;;) {
+      const sessions: SettledSession[] = await this.db.session.findMany({
+        where: {
+          state: "ENDED",
+          ...(changedSince ? { updatedAt: { gte: changedSince } } : {}),
+          ...(after ? { id: { gt: after } } : {}),
+        },
+        select: {
+          id: true, deletedAt: true, activeMilliseconds: true, inactiveMilliseconds: true,
+          identity: { select: { robloxUserId: true } },
+        },
+        orderBy: { id: "asc" },
+        take: CREDIT_SYNC_BATCH,
+      });
+      if (sessions.length) await this.creditSessions(sessions);
+      if (sessions.length < CREDIT_SYNC_BATCH) break;
+      after = sessions.at(-1)!.id;
+    }
+    this.creditsSyncedAt = now;
+  }
+
+  private async creditSessions(sessions: SettledSession[]): Promise<void> {
     const credits = new Map((await this.db.badgeCredit.findMany({
       where: { sessionId: { in: sessions.map(({ id }) => id) } },
       select: { sessionId: true, activeMilliseconds: true },
@@ -134,9 +169,12 @@ export class BadgeService {
       .map((badge) => ({ robloxUserId: total.robloxUserId, badge }))));
   }
 
-  /** Veteran only goes to people still tracked, not to someone who left a year ago. */
+  /** Veteran only goes to people on shift within the past year, not to someone who left before that. */
   private async awardVeteran(now: Date): Promise<number> {
-    const tracked = await this.db.identity.findMany({ select: { robloxUserId: true } });
+    const tracked = await this.db.identity.findMany({
+      where: { sessions: { some: { deletedAt: null, OR: [{ endedAt: null }, { endedAt: { gte: veteranActiveSince(now) } }] } } },
+      select: { robloxUserId: true },
+    });
     if (!tracked.length) return 0;
     const progress = await this.db.badgeProgress.findMany({
       where: { robloxUserId: { in: tracked.map(({ robloxUserId }) => robloxUserId) } },

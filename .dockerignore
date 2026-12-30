@@ -6,4 +6,6 @@ dist
 coverage
 *.log
 README.md
+docs
+assets/readme
 tests

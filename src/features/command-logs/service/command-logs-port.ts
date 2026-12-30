@@ -1,12 +1,12 @@
 import type { CommandLogThread } from "@prisma/client";
 import { userError } from "../../../core/errors.js";
 import type { BloxlinkService } from "../../../shared/bloxlink.js";
+import type { GroupRankService } from "../../../shared/group-rank.js";
 import { accessNotice } from "../domain/notices.js";
 import type { StoredStaff } from "../domain/roster.js";
 import { MINIMUM_RESTORE_LEVEL, levelForGroupRank, minimumPresserLevel, tierName } from "../domain/staff-ladder.js";
 import type { CommandLogsServerPort, PanelPress } from "../link.js";
 import type { CommandLogService } from "./command-log-service.js";
-import type { GroupRankService } from "./group-rank.js";
 import type { CommandLogPublisher } from "./publisher.js";
 import type { CommandLogSettingsService } from "./settings.js";
 

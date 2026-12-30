@@ -186,7 +186,7 @@ export class SessionPublisher {
         .filter((item) => sessionMeetsMinimum(item, now))
         .reduce((sum, item) => sum + totalsForPeriod(item.segments, year.start, year.end, now).totalMs, 0);
       const previous = (await this.db.session.findMany({
-        where: { identityId: session.identityId, id: { not: session.id }, deletedAt: null, endedAt: { lt: session.startedAt } },
+        where: { identityId: session.identityId, id: { not: session.id }, deletedAt: null, endedAt: { gt: year.start, lt: session.startedAt } },
         include: { segments: true },
         orderBy: { endedAt: "desc" },
       })).find((item) => sessionMeetsMinimum(item, now));

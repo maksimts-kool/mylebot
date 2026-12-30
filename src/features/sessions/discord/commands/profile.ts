@@ -28,7 +28,7 @@ export async function showProfile(ctx: SessionCommandContext, interaction: ChatI
     did: `sent the profile card for ${profile.robloxUsername}`,
     fields: {
       shifts: profile.stats?.shifts ?? 0,
-      pastYear: formatDuration(profile.stats?.yearMs ?? 0),
+      thisYear: formatDuration(profile.stats?.yearMs ?? 0),
       badges: profile.standing.awards.length,
       avatar: profile.avatar ? undefined : "missing",
     },

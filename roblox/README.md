@@ -6,7 +6,7 @@ Copy these source files into each Roblox place.
 
 1. Enable **Game Settings → Security → Allow HTTP Requests**.
 2. Create the hierarchy below in Explorer and copy each matching source file into it.
-3. Fill in `ServerScriptService → SessionTracker → Config`.
+3. Fill in `ServerScriptService → SessionTracker → Config`: the API URL (HTTPS), the same secret as the bot's `ROBLOX_INGESTION_SECRET`, and the group and ranks. Keep the secret in `ServerScriptService`, never in anything the client can see.
 4. Save or publish the place.
 
 Create these instances manually:

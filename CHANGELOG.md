@@ -4,6 +4,9 @@ All notable changes are recorded here.
 
 ## Unreleased
 
+- People who are no longer staff now have all their session data deleted for good: sessions from every year, badges, and their messages in the logs and staff chat channels. The bot checks hourly and deletes somebody once their group rank is below `ROBLOX_MIN_RANK` (or they left the group) **and** their Discord roles no longer give Staff access, both for 24 hours. Before this, somebody who left was never deleted, because the game does not report them. **Check that the Staff, Admin and Manager roles in `/config` are right before updating**: the first removals can come a day later, and they cannot be undone. Command logs are not affected. Adds a database migration.
+- Sessions are now kept for good instead of being deleted after a year, so badges and later features can use every year. Sessions under a minute are still dropped, and people who are no longer staff are deleted as described below. Session records in the logs channel also stay up instead of coming down after a year.
+- Discord now only shows the current calendar year. `/session view` lists this year's sessions, `/profile` shows **This year** instead of **Past 12 months**, `/leaderboard` never reaches back past January 1, and a session record's **Previous session** says `None in 2027` when there was none that year. Badges and badge hours still count every year.
 - Redesigned the DMs the store-owners portal sends. The portal can now add fields (store, version, reason) and an **Open in portal** button, and `POST /internal/notify` answers with the recipient's Discord name so the portal can log who each DM went to. Everything new is optional, so the current portal keeps working. Deploy this before the redesigned portal, or its DMs arrive without those details.
 
 ## 0.17.2 - 2026-12-14

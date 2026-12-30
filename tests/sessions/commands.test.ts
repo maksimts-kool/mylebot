@@ -137,7 +137,7 @@ describe("leaderboard periods", () => {
   const config = { REPORT_TIMEZONE: "Europe/Tallinn" } as never;
   const now = new Date("2026-11-04T12:00:00Z");
 
-  it("offers no all-time period, because sessions are only kept for a year", () => {
+  it("offers no all-time period, because Discord only shows the current year", () => {
     const leaderboard = sessionCommandData.find((command) => command.name === "leaderboard");
     const choices = (leaderboard?.options?.[0] as { choices?: Array<{ value: string }> }).choices?.map((choice) => choice.value);
     expect(choices).toEqual(["week", "month", "year"]);
@@ -156,6 +156,16 @@ describe("leaderboard periods", () => {
     expect(presetDates(config, "month", new Date("2026-09-14T08:00:00Z"), now)).toEqual({ startDate: "2026-11-01", endDate: "2026-11-30" });
     expect(presetDates(config, "week", null, now)).toEqual({ startDate: "2026-11-02", endDate: "2026-11-08" });
     expect(presetDates(config, "year", null, now)).toEqual({ startDate: "2026-01-01", endDate: "2026-12-31" });
+  });
+});
+
+describe("leaderboard periods at New Year", () => {
+  it("starts the week New Year falls in on January 1", () => {
+    const config = { REPORT_TIMEZONE: "Europe/Tallinn" } as never;
+    const tracked = new Date("2026-07-11T10:00:00Z");
+    expect(presetDates(config, "week", tracked, new Date("2027-01-01T12:00:00Z"))).toEqual({ startDate: "2027-01-01", endDate: "2027-01-03" });
+    expect(presetDates(config, "week", tracked, new Date("2026-12-30T12:00:00Z"))).toEqual({ startDate: "2026-12-28", endDate: "2027-01-03" });
+    expect(presetDates(config, "year", tracked, new Date("2027-01-01T12:00:00Z"))).toEqual({ startDate: "2027-01-01", endDate: "2027-12-31" });
   });
 });
 

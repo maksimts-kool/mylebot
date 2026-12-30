@@ -1,8 +1,11 @@
 import type { ServerContext, ServerFeature } from "../../core/feature.js";
+import { GroupRankService } from "../../shared/group-rank.js";
+import { PermissionRoleService } from "../../shared/permission-roles.js";
 import { sessionRoutes } from "./api/routes.js";
 import { SESSIONS_PORT, type DiscordMessageReference, type SessionsBotPort } from "./link.js";
 import { BadgeNotifier } from "./service/badge-notifier.js";
 import { BadgeService } from "./service/badge-service.js";
+import { FormerStaffService } from "./service/former-staff.js";
 import { SessionPublisher } from "./service/publisher.js";
 import { SessionService } from "./service/session-service.js";
 import { sessionsServerPort } from "./service/sessions-port.js";
@@ -26,6 +29,11 @@ export function createSessionsServer(ctx: ServerContext): ServerFeature {
   const badges = new BadgeService(ctx.db, ctx.config);
   const badgeNotifier = new BadgeNotifier(ctx.db, badges, ctx.bloxlink, discord, ctx.log);
 
+  const formerStaff = new FormerStaffService({
+    db: ctx.db, config: ctx.config, settings: ctx.settings, bloxlink: ctx.bloxlink,
+    ranks: new GroupRankService(ctx.config, log), roles: new PermissionRoleService(ctx.db), sessions, discord, log,
+  });
+
   /** Brings Discord up to date with what a batch changed. */
   const publish = async (ids: string[], removedMessages?: DiscordMessageReference[]): Promise<void> => {
     await publisher.refreshMany(ids);
@@ -46,7 +54,7 @@ export function createSessionsServer(ctx: ServerContext): ServerFeature {
       if (cleanup.removedSessionCount || cleanup.removedIdentityCount) {
         log.info(
           { sessions: cleanup.removedSessionCount, identities: cleanup.removedIdentityCount, messages: cleanup.removedMessages.length },
-          "Cleared expired session data",
+          "Cleared sessions shorter than a minute",
         );
       }
       // A failure here is fatal on purpose: starting up with a stale lifecycle
@@ -105,6 +113,12 @@ export function createSessionsServer(ctx: ServerContext): ServerFeature {
           if (!cleanup.removedSessionCount && !cleanup.removedIdentityCount) return;
           return `removed ${plural(cleanup.removedSessionCount, "session")} and ${plural(cleanup.removedIdentityCount, "identity", "identities")}`;
         },
+      },
+      {
+        // Each removal is logged by name where it happens, so this stays quiet.
+        name: "former staff check",
+        intervalMs: 60 * 60_000,
+        run: async () => { await formerStaff.run(); },
       },
       {
         // Badges are rows first and DMs second, so a DM that fails is retried

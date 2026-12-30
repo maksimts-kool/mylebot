@@ -4,7 +4,7 @@ import type { Db } from "../../../core/db.js";
 import { formatDuration, type LogFields, type Logger } from "../../../core/logger.js";
 import type { RuntimeSettingsService } from "../../../shared/runtime-settings.js";
 import type { PresenceEvent } from "../domain/events.js";
-import { announcementRetentionCutoff, recordedTimeMeetsSessionMinimum, sessionRetentionCutoff } from "../domain/policy.js";
+import { MINIMUM_SESSION_MILLISECONDS, announcementRetentionCutoff, recordedTimeMeetsSessionMinimum } from "../domain/policy.js";
 import type { DiscordMessageReference } from "../link.js";
 import { purgeBadges } from "./badge-service.js";
 
@@ -183,14 +183,37 @@ export class SessionService {
   }
 
   private async purgeLowRankPlayer(event: PresenceEvent): Promise<EventResult> {
-    const removedMessages = await this.db.$transaction(async (tx) => {
-      // Badges are keyed by Roblox id and outlive the identity row, so they
-      // are purged even when the tracker no longer holds an identity.
-      await purgeBadges(tx, event.player.userId);
+    const removedMessages = await this.purge(event.player.userId) ?? [];
+    if (removedMessages.length) {
+      this.announce({
+        actor: event.player.username,
+        message: "Sessions removed; the player's rank is no longer tracked",
+        details: { rank: event.player.rankName },
+      });
+    }
+    return { eventId: event.eventId, status: "removed_low_rank", removedMessages, changed: false };
+  }
+
+  /**
+   * Deletes everything held about somebody who is no longer staff. Their
+   * messages must be down already. Returns false, and deletes nothing, when a
+   * shift has started since they were checked.
+   */
+  async purgeFormerStaff(robloxUserId: bigint): Promise<boolean> {
+    return await this.withSerializableRetry(() => this.purge(robloxUserId, { unlessOnShift: true })) !== null;
+  }
+
+  /** Returns the messages left to take down, or null when the person was on shift and left alone. */
+  private async purge(robloxUserId: bigint, { unlessOnShift = false } = {}): Promise<DiscordMessageReference[] | null> {
+    return this.db.$transaction(async (tx) => {
       const identity = await tx.identity.findUnique({
-        where: { robloxUserId: event.player.userId },
+        where: { robloxUserId },
         include: { sessions: { include: { discordMessage: true, announcement: true } } },
       });
+      if (unlessOnShift && identity?.sessions.some(({ state, deletedAt }) => state !== "ENDED" && !deletedAt)) return null;
+      // Badges are keyed by Roblox id and outlive the identity row, so they
+      // are purged even when the tracker no longer holds an identity.
+      await purgeBadges(tx, robloxUserId);
       if (!identity) return [];
 
       const sessionIds = identity.sessions.map(({ id }) => id);
@@ -207,14 +230,6 @@ export class SessionService {
       await tx.identity.delete({ where: { id: identity.id } });
       return messages;
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
-    if (removedMessages.length) {
-      this.announce({
-        actor: event.player.username,
-        message: "Sessions removed; the player's rank is no longer tracked",
-        details: { rank: event.player.rankName },
-      });
-    }
-    return { eventId: event.eventId, status: "removed_low_rank", removedMessages, changed: false };
   }
 
   /**
@@ -331,25 +346,32 @@ export class SessionService {
     return removed.count;
   }
 
-  async cleanupSessionData(now = new Date()): Promise<SessionDataCleanupResult> {
-    const retentionCutoff = sessionRetentionCutoff(now);
+  /**
+   * Removes completed sessions too short to count, and identities left with no
+   * session. Every other session is kept for good, whatever its age: Discord
+   * only shows the current year, but badges and later features read them all.
+   */
+  async cleanupSessionData(): Promise<SessionDataCleanupResult> {
     return this.db.$transaction(async (tx) => {
       const completed = await tx.session.findMany({
-        where: { state: "ENDED" },
+        // Neither part alone may reach the minimum; the sum is checked below.
+        where: {
+          state: "ENDED",
+          activeMilliseconds: { lt: MINIMUM_SESSION_MILLISECONDS },
+          inactiveMilliseconds: { lt: MINIMUM_SESSION_MILLISECONDS },
+        },
         select: {
           id: true,
-          endedAt: true,
           activeMilliseconds: true,
           inactiveMilliseconds: true,
           discordMessage: { select: { channelId: true, messageId: true } },
           announcement: { select: { channelId: true, messageId: true } },
         },
       });
-      const expired = completed.filter((session) =>
-        (session.endedAt !== null && session.endedAt < retentionCutoff)
-        || !recordedTimeMeetsSessionMinimum(session.activeMilliseconds, session.inactiveMilliseconds));
-      const sessionIds = expired.map(({ id }) => id);
-      const removedMessages = expired.flatMap(({ discordMessage, announcement }) => [discordMessage, announcement]
+      const tooShort = completed.filter((session) =>
+        !recordedTimeMeetsSessionMinimum(session.activeMilliseconds, session.inactiveMilliseconds));
+      const sessionIds = tooShort.map(({ id }) => id);
+      const removedMessages = tooShort.flatMap(({ discordMessage, announcement }) => [discordMessage, announcement]
         .filter((message) => message !== null));
 
       let removedSessionCount = 0;

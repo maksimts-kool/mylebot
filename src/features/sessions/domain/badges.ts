@@ -1,5 +1,4 @@
 import { DateTime } from "luxon";
-import { sessionRetentionCutoff } from "./policy.js";
 
 /**
  * The badge catalogue and the rules for earning each badge. Everything here is
@@ -123,6 +122,14 @@ export function veteranDue(firstTrackedAt: Date, now: Date): boolean {
   return DateTime.fromJSDate(firstTrackedAt).plus({ years: VETERAN_YEARS }) <= DateTime.fromJSDate(now);
 }
 
+/**
+ * Veteran is for people still on the team, not somebody who worked one shift
+ * long ago: they must have been on shift since this instant.
+ */
+export function veteranActiveSince(now: Date): Date {
+  return DateTime.fromJSDate(now).minus({ years: VETERAN_YEARS }).toJSDate();
+}
+
 /** When Veteran becomes due for someone first tracked at `firstTrackedAt`. */
 export function veteranDueAt(firstTrackedAt: Date): Date {
   return DateTime.fromJSDate(firstTrackedAt).plus({ years: VETERAN_YEARS }).toJSDate();
@@ -159,11 +166,6 @@ export function monthLabel(month: string, timezone: string): string {
  * tracker saw in it, as `/leaderboard` would rank it. A month is only due once
  * it has ended and settled, and months up to `awardedThrough` were handed out
  * already.
- *
- * Retention deletes sessions after a year, so a month it has started eating
- * into would rank people on part of their time. Ranking starts no earlier than
- * the first whole month retention still holds; in practice that only matters
- * if ranking begins more than a year after the first shift.
  */
 export function monthsToAward(
   firstShiftAt: Date | null,
@@ -174,11 +176,6 @@ export function monthsToAward(
 ): string[] {
   if (!firstShiftAt) return [];
   let month = DateTime.fromJSDate(firstShiftAt, { zone: timezone }).startOf("month");
-  const retained = DateTime.fromJSDate(sessionRetentionCutoff(now), { zone: timezone });
-  if (month < retained) {
-    month = retained.startOf("month");
-    if (month < retained) month = month.plus({ months: 1 });
-  }
   if (awardedThrough) {
     const after = DateTime.fromFormat(awardedThrough, "yyyy-LL", { zone: timezone }).plus({ months: 1 });
     if (after.isValid && after > month) month = after;

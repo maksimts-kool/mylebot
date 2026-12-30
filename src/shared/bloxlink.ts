@@ -42,25 +42,36 @@ export class BloxlinkService {
   }
 
   async discordForRoblox(robloxUserId: bigint): Promise<string | null> {
+    return (await this.linkedDiscord(robloxUserId)).discordUserId;
+  }
+
+  /**
+   * The Discord account linked to a Roblox one. `known` tells "nobody is
+   * linked" apart from "Bloxlink could not be asked", for callers that would
+   * act on there being nobody.
+   */
+  async linkedDiscord(robloxUserId: bigint): Promise<{ discordUserId: string | null; known: boolean }> {
     const identity = await this.db.identity.findUnique({ where: { robloxUserId } });
     const cacheIsFresh = identity?.mappingCheckedAt && Date.now() - identity.mappingCheckedAt.getTime() < 24 * 60 * 60 * 1000;
-    if (cacheIsFresh) return identity.discordUserId;
-    if (!this.config.BLOXLINK_API_KEY || !this.config.DISCORD_GUILD_ID) return identity?.discordUserId ?? null;
+    if (cacheIsFresh) return { discordUserId: identity.discordUserId, known: true };
+    const recorded = identity?.discordUserId ?? null;
+    if (!this.config.BLOXLINK_API_KEY || !this.config.DISCORD_GUILD_ID) return { discordUserId: recorded, known: recorded !== null };
 
     try {
       const url = `${this.config.BLOXLINK_BASE_URL}/guilds/${this.config.DISCORD_GUILD_ID}/roblox-to-discord/${robloxUserId}`;
       const response = await this.request(url);
       if (!response.ok) {
         log().warn({ status: response.status, robloxUserId: robloxUserId.toString() }, "Bloxlink turned down a Roblox-to-Discord lookup");
-        return identity?.discordUserId ?? null;
+        // Not found is an answer: Bloxlink has no account linked to them.
+        return { discordUserId: recorded, known: recorded !== null || response.status === 404 };
       }
       const body = await response.json() as { discordIDs?: string[] };
       const discordUserId = body.discordIDs?.[0] ?? null;
       await this.db.identity.update({ where: { robloxUserId }, data: { discordUserId, mappingCheckedAt: new Date() } });
-      return discordUserId;
+      return { discordUserId, known: true };
     } catch (error) {
       log().warn({ err: error, robloxUserId: robloxUserId.toString() }, "Bloxlink Roblox-to-Discord lookup failed");
-      return identity?.discordUserId ?? null;
+      return { discordUserId: recorded, known: recorded !== null };
     }
   }
 

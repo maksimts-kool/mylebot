@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800" role="img" aria-labelledby="title desc">
+  <title id="title">MyLE Bot</title>
+  <desc id="desc">The staff bot for My Lifts – Elevators. A profile card hangs between lift guide rails like a lift car.</desc>
+  <!-- Editable layout only. scripts/render-readme-hero.ts draws a real /profile card into #card and writes ../hero.png. -->
+
+  <rect width="1200" height="800" rx="28" fill="#272d69"/>
+
+  <g id="floors" stroke="#9aa8ff" stroke-opacity="0.16" stroke-width="2">
+    <path d="M0 236H1200M0 420H1200M0 604H1200"/>
+  </g>
+
+  <g id="guide-rails" fill="none" stroke="#9aa8ff">
+    <path d="M56 0V800M1144 0V800" stroke-width="10" stroke-opacity="0.32"/>
+    <path d="M56 0V800M1144 0V800" stroke-width="2" stroke-opacity="0.75"/>
+    <path d="M28 60H56M28 236H56M28 420H56M28 604H56M28 770H56M1144 60H1172M1144 236H1172M1144 420H1172M1144 604H1172M1144 770H1172" stroke-width="6" stroke-opacity="0.5"/>
+  </g>
+
+  <g id="hoist-cables" stroke="#9aa8ff" stroke-opacity="0.7" stroke-width="2.5">
+    <path d="M588 0V224M596 0V224M604 0V224M612 0V224"/>
+  </g>
+
+  <g id="car-frame">
+    <rect x="570" y="212" width="60" height="26" rx="6" fill="#9aa8ff"/>
+    <rect x="88" y="234" width="1024" height="542" rx="34" fill="#4f5bd5"/>
+    <g fill="#9aa8ff">
+      <rect x="50" y="262" width="42" height="34" rx="8"/>
+      <rect x="1108" y="262" width="42" height="34" rx="8"/>
+      <rect x="50" y="714" width="42" height="34" rx="8"/>
+      <rect x="1108" y="714" width="42" height="34" rx="8"/>
+    </g>
+  </g>
+
+  <rect id="card" x="100" y="248" width="1000" height="513.3" rx="26" fill="#16171f"/>
+
+  <g id="title-block" fill="#ffffff">
+    <text x="100" y="128" font-family="MyleNunitoExtraBold" font-size="100">MyLE Bot</text>
+    <text x="104" y="178" font-family="MyleNunitoSemiBold" font-size="27" fill="#c9d0ff">The staff bot for My Lifts – Elevators</text>
+  </g>
+
+  <g id="promise" font-family="MyleNunitoSemiBold" font-size="29" fill="#f4f5f8">
+    <text x="660" y="86">Tracks Roblox staff shifts,</text>
+    <text x="660" y="128">logs Adonis commands and links</text>
+    <text x="660" y="170">Discord forums to Taiga.</text>
+  </g>
+</svg>

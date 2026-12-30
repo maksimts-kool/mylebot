@@ -7,7 +7,7 @@ import { commandActivityDuring } from "../../../shared/staff-activity.js";
 import { assertDurationInvariant } from "../domain/accounting.js";
 import { SWEEP_GRACE_MS, recordedTimeMeetsSessionMinimum } from "../domain/policy.js";
 import { profileStats } from "../domain/profile.js";
-import { buildLeaderboard, tallinnDateRange } from "../domain/reporting.js";
+import { buildLeaderboard, calendarYearRange, tallinnDateRange } from "../domain/reporting.js";
 import type { ManagedSession, SessionDetail, SessionsServerPort } from "../link.js";
 import type { BadgeService } from "./badge-service.js";
 import type { SessionPublisher } from "./publisher.js";
@@ -55,6 +55,12 @@ export function sessionsServerPort(deps: SessionsPortDeps): SessionsServerPort {
       to: session.endedAt ?? new Date(),
     });
     return { ...session, commands };
+  }
+
+  /** Sessions Discord may list: those with any part in the current calendar year, live ones included. */
+  function inCurrentYear(now: Date) {
+    const { start } = calendarYearRange(now, config.REPORT_TIMEZONE);
+    return { deletedAt: null, OR: [{ endedAt: null }, { endedAt: { gt: start } }] };
   }
 
   async function manageable(id: string): Promise<ManagedSession> {
@@ -106,7 +112,7 @@ export function sessionsServerPort(deps: SessionsPortDeps): SessionsServerPort {
       const identity = await db.identity.findUnique({ where: { id: identityId } });
       if (!identity) return null;
       const sessions = await db.session.findMany({
-        where: { identityId, deletedAt: null },
+        where: { identityId, ...inCurrentYear(new Date()) },
         include: { segments: true },
         orderBy: { startedAt: "desc" },
       });
@@ -236,12 +242,19 @@ export function sessionsServerPort(deps: SessionsPortDeps): SessionsServerPort {
       }
       const sessions = identity
         ? await db.session.findMany({
-          where: { identityId: identity.id, deletedAt: null },
-          select: { startedAt: true, endedAt: true, deletedAt: true, rankName: true, rankNumber: true, segments: { select: { state: true, startedAt: true, endedAt: true } } },
+          where: { identityId: identity.id, ...inCurrentYear(now) },
+          select: { startedAt: true, endedAt: true, deletedAt: true, segments: { select: { state: true, startedAt: true, endedAt: true } } },
           orderBy: { startedAt: "desc" },
         })
         : [];
-      const latest = sessions[0];
+      // Their rank is who they are, not a shift figure, so it survives New Year.
+      const latest = identity
+        ? await db.session.findFirst({
+          where: { identityId: identity.id, deletedAt: null },
+          select: { rankName: true, rankNumber: true },
+          orderBy: { startedAt: "desc" },
+        })
+        : null;
       return {
         robloxUsername,
         rank: latest ? { name: latest.rankName, number: latest.rankNumber } : null,

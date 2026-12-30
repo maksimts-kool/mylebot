@@ -26,6 +26,10 @@ model Identity {
   robloxUsername String
   discordUserId String?
   mappingCheckedAt DateTime?
+  /// When they were first seen to be neither in the group's tracked ranks nor
+  /// Staff in Discord. Cleared if they come back; past the grace period
+  /// everything held about them is deleted.
+  formerStaffSince DateTime?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
   sessions      Session[]
@@ -368,8 +372,8 @@ model BadgeSettings {
 }
 
 /// A staff member's badge standing. Keyed by Roblox user id rather than by
-/// `Identity`, because the one-year session retention deletes an identity left
-/// with no sessions and badges must outlive that.
+/// `Identity`, because the session cleanup deletes an identity left with no
+/// sessions and badges must outlive that.
 model BadgeProgress {
   robloxUserId   BigInt   @id
   /// The earliest instant the tracker knew this person; Veteran counts from it.
@@ -379,8 +383,8 @@ model BadgeProgress {
 }
 
 /// Active time one settled session contributed toward the hours badges. There
-/// is deliberately no relation to `Session`: retention deletes sessions after a
-/// year, and the hours they earned must not disappear with them.
+/// is deliberately no relation to `Session`: hours already earned must not
+/// depend on the session row still being there.
 model BadgeCredit {
   sessionId          String   @id
   robloxUserId       BigInt

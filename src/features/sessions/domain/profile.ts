@@ -1,12 +1,12 @@
 import { DateTime } from "luxon";
 import { totalsForPeriod } from "./accounting.js";
 import { sessionMeetsMinimum, type SessionTimingLike } from "./policy.js";
+import { calendarYearRange } from "./reporting.js";
 
 /**
- * The shift figures a profile shows. Sessions are kept for a year, so the
- * long-range figure is the past twelve months rather than an "all-time" total
- * the bot could not honestly give. Times match `/leaderboard`: active plus
- * inactive.
+ * The shift figures a profile shows. Older sessions are kept, but Discord only
+ * shows the current calendar year, so every figure here starts there. Times
+ * match `/leaderboard`: active plus inactive.
  */
 export type ProfileStats = {
   yearMs: number;
@@ -21,7 +21,7 @@ export type ProfileStats = {
 export type ProfileSession = SessionTimingLike & { deletedAt: Date | null };
 
 export function profileStats(sessions: readonly ProfileSession[], now: Date, timezone: string): ProfileStats | null {
-  const yearStart = DateTime.fromJSDate(now).minus({ years: 1 }).toJSDate();
+  const yearStart = calendarYearRange(now, timezone).start;
   const monthStart = DateTime.fromJSDate(now, { zone: timezone }).startOf("month").toUTC().toJSDate();
   const counted = sessions.filter((session) => session.deletedAt === null && sessionMeetsMinimum(session, now));
   if (!counted.length) return null;

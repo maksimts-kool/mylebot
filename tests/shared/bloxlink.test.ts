@@ -48,4 +48,22 @@ describe("BloxlinkService", () => {
     expect(second).toEqual(first);
     expect(fetchMock).toHaveBeenCalledOnce();
   });
+
+  it("tells nobody being linked apart from not being able to ask", async () => {
+    const lookup = (identity: unknown, fetchMock: unknown) => {
+      vi.stubGlobal("fetch", fetchMock);
+      const db = { identity: { findUnique: vi.fn().mockResolvedValue(identity), update: vi.fn() } } as never;
+      return new BloxlinkService(db, config).linkedDiscord(7n);
+    };
+    const unchecked = { discordUserId: null, mappingCheckedAt: null };
+    const status = (code: number, body: unknown = {}) => vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: code }));
+
+    await expect(lookup(unchecked, status(200, { discordIDs: ["42"] }))).resolves.toEqual({ discordUserId: "42", known: true });
+    await expect(lookup(unchecked, status(200, { discordIDs: [] }))).resolves.toEqual({ discordUserId: null, known: true });
+    await expect(lookup(unchecked, status(404))).resolves.toEqual({ discordUserId: null, known: true });
+    await expect(lookup(unchecked, status(429))).resolves.toEqual({ discordUserId: null, known: false });
+    await expect(lookup(unchecked, vi.fn().mockRejectedValue(new Error("timeout")))).resolves.toEqual({ discordUserId: null, known: false });
+    // An account already on record is still worth checking in Discord.
+    await expect(lookup({ discordUserId: "42", mappingCheckedAt: null }, status(500))).resolves.toEqual({ discordUserId: "42", known: true });
+  });
 });

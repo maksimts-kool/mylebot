@@ -30,7 +30,7 @@ export function createDiscordClient(config: Config, needs: GatewayNeeds = { taig
   }
   if (needs.taiga) {
     // Reading the first message of a forum post needs the privileged
-    // MessageContent intent; see README "Taiga integration".
+    // MessageContent intent; see docs/configuration.md.
     intents.push(GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent);
   }
   return new Client({ intents, presence: botPresence() });

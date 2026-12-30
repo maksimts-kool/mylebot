@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  BADGES, heldBadges, hoursBadgesEarned, monthlyAwards, monthRange, monthsToAward, nextHoursBadge, veteranDue,
+  BADGES, heldBadges, hoursBadgesEarned, monthlyAwards, monthsToAward, nextHoursBadge, veteranActiveSince, veteranDue,
 } from "../../src/features/sessions/domain/badges.js";
 import { profileStats } from "../../src/features/sessions/domain/profile.js";
 import { CARD_HEIGHT, CARD_WIDTH, renderBadgeIcon, renderProfileCard } from "../../src/features/sessions/discord/profile-card.js";
 import { awardSentence, badgeGuide, profileCardModel, progressBar } from "../../src/features/sessions/discord/profile-view.js";
 import { robloxHeadshot } from "../../src/features/sessions/service/roblox-avatar.js";
-import { BadgeService } from "../../src/features/sessions/service/badge-service.js";
+import { BadgeService, CREDIT_SYNC_BATCH } from "../../src/features/sessions/service/badge-service.js";
 
 const HOUR = 3_600_000;
 const TZ = "Europe/Tallinn";
@@ -44,14 +44,10 @@ describe("badge rules", () => {
     expect(monthsToAward(null, null, new Date("2026-11-05T12:00:00Z"), TZ)).toEqual([]);
   });
 
-  it("never ranks a month that session retention has started deleting", () => {
-    // Fourteen months after the first shift, retention has removed everything
-    // before 2026-09-05; September is only partly held, so October comes first.
-    const now = new Date("2027-09-05T12:00:00Z");
-    expect(monthsToAward(firstShiftAt, null, now, TZ)[0]).toBe("2026-10");
-    // A cutoff exactly at a month's start keeps that month whole.
-    const atMonthStart = monthRange("2026-10", TZ).start;
-    expect(monthsToAward(firstShiftAt, null, new Date(atMonthStart.getTime() + 365 * 86_400_000), TZ)[0]).toBe("2026-10");
+  it("still ranks months more than a year old, because their sessions are kept", () => {
+    const months = monthsToAward(firstShiftAt, null, new Date("2028-02-05T12:00:00Z"), TZ);
+    expect(months[0]).toBe("2026-07");
+    expect(months).toHaveLength(19);
   });
 
   it("makes Veteran due one year after first tracked", () => {
@@ -84,16 +80,24 @@ describe("profile stats", () => {
     expect(profileStats([shift("2027-01-10T10:00:00Z", 2, now)], now, TZ)).toBeNull();
   });
 
-  it("totals the past year and this month", () => {
+  it("totals this calendar year and this month, leaving last year out", () => {
+    const at = new Date("2027-02-20T12:00:00Z");
     const stats = profileStats([
-      shift("2027-01-19T10:00:00Z", 2),
-      shift("2026-12-01T10:00:00Z", 3),
-      shift("2027-01-15T10:00:00Z", 1, now),
-    ], now, TZ)!;
+      shift("2027-02-19T10:00:00Z", 2),
+      shift("2027-01-10T10:00:00Z", 3),
+      shift("2026-12-01T10:00:00Z", 5),
+      shift("2027-02-15T10:00:00Z", 1, at),
+    ], at, TZ)!;
     expect(stats.yearMs).toBe(5 * HOUR);
     expect(stats.monthMs).toBe(2 * HOUR);
     expect(stats.shifts).toBe(2);
     expect(stats.onShift).toBe(false);
+  });
+
+  it("starts the year at midnight in the reporting time zone and splits a shift that crosses it", () => {
+    // Midnight in Tallinn is 22:00 UTC, so half of this shift is in 2027.
+    expect(profileStats([shift("2026-12-31T21:00:00Z", 2)], now, TZ)).toMatchObject({ yearMs: HOUR, shifts: 1 });
+    expect(profileStats([shift("2026-12-31T19:00:00Z", 2)], now, TZ)).toBeNull();
   });
 });
 
@@ -249,6 +253,41 @@ describe("badge awarding", () => {
     });
     expect(db.badgeCredit.update).toHaveBeenCalledWith({ where: { sessionId: "edited" }, data: { activeMilliseconds: BigInt(3 * HOUR) } });
     expect(db.badgeCredit.deleteMany).toHaveBeenCalledWith({ where: { sessionId: { in: ["removed"] } } });
+  });
+
+  it("reads every session in batches once, then only what changed since the last pass", async () => {
+    const db = fakeDb({ sessions: [], credits: [] });
+    const full = Array.from({ length: CREDIT_SYNC_BATCH }, (_, index) => session(`s${index}`, HOUR));
+    db.session.findMany.mockResolvedValueOnce(full).mockResolvedValueOnce([session("t", HOUR)]);
+    const badges = new BadgeService(db as never, { REPORT_TIMEZONE: TZ } as never);
+    await badges.award(new Date("2026-11-20T00:00:00Z"));
+    await badges.award(new Date("2026-11-20T00:05:00Z"));
+
+    expect(db.session.findMany.mock.calls.map(([call]) => call.where)).toEqual([
+      { state: "ENDED" },
+      { state: "ENDED", id: { gt: `s${CREDIT_SYNC_BATCH - 1}` } },
+      { state: "ENDED", updatedAt: { gte: new Date("2026-11-19T23:50:00Z") } },
+    ]);
+    expect(db.badgeCredit.createMany).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts over from every session when a credit pass fails part-way", async () => {
+    const db = fakeDb({ sessions: [], credits: [] });
+    db.session.findMany.mockRejectedValueOnce(new Error("database away"));
+    const badges = new BadgeService(db as never, { REPORT_TIMEZONE: TZ } as never);
+    await expect(badges.award(new Date("2026-11-20T00:00:00Z"))).rejects.toThrow("database away");
+    await badges.award(new Date("2026-11-20T00:05:00Z"));
+    expect(db.session.findMany.mock.calls.at(-1)![0].where).toEqual({ state: "ENDED" });
+  });
+
+  it("considers for Veteran only people on shift within the past year", async () => {
+    const db = fakeDb({ sessions: [], credits: [] });
+    const now = new Date("2028-02-05T12:00:00Z");
+    await new BadgeService(db as never, { REPORT_TIMEZONE: TZ } as never).award(now);
+    expect(veteranActiveSince(now)).toEqual(new Date("2027-02-05T12:00:00Z"));
+    expect(db.identity.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { sessions: { some: { deletedAt: null, OR: [{ endedAt: null }, { endedAt: { gte: new Date("2027-02-05T12:00:00Z") } }] } } },
+    }));
   });
 
   it("ranks the months before badges existed, starting from the first shift", async () => {

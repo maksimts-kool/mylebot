@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="440" viewBox="0 0 1200 440" role="img" aria-labelledby="title desc">
+  <title id="title">How MyLE Bot fits together</title>
+  <desc id="desc">The Roblox game, the Taiga board and the owners portal talk to the server container. The server stores everything in PostgreSQL and exchanges data with the bot container, which is the only part connected to Discord.</desc>
+
+  <rect width="1200" height="440" rx="28" fill="#272d69"/>
+
+  <g id="links" fill="none" stroke="#9aa8ff" stroke-width="5" stroke-linecap="round">
+    <path d="M298 95H356M310 220H356M298 345H356M650 126H696M650 314H696M916 126H952"/>
+  </g>
+  <g id="arrowheads" fill="#9aa8ff">
+    <path d="M370 95l-18-11v22zM370 220l-18-11v22zM296 220l18-11v22zM370 345l-18-11v22z"/>
+    <path d="M710 126l-18-11v22zM636 126l18-11v22zM710 314l-18-11v22zM636 314l18-11v22zM966 126l-18-11v22zM902 126l18-11v22z"/>
+  </g>
+
+  <g id="boxes" fill="#16171f">
+    <rect x="40" y="45" width="256" height="100" rx="18"/>
+    <rect x="40" y="170" width="256" height="100" rx="18"/>
+    <rect x="40" y="295" width="256" height="100" rx="18"/>
+    <rect x="710" y="232" width="450" height="163" rx="18"/>
+    <rect x="966" y="45" width="194" height="162" rx="18"/>
+  </g>
+  <g id="containers" fill="#4f5bd5" stroke="#9aa8ff" stroke-width="3">
+    <rect x="370" y="45" width="266" height="350" rx="18"/>
+    <rect x="710" y="45" width="192" height="162" rx="18"/>
+  </g>
+
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" fill="#ffffff">
+    <g font-size="32" font-weight="700">
+      <text x="64" y="90">Roblox game</text>
+      <text x="64" y="215">Taiga board</text>
+      <text x="64" y="340">Portal</text>
+      <text x="394" y="98" font-size="38">server</text>
+      <text x="734" y="98" font-size="38">bot</text>
+      <text x="990" y="98">Discord</text>
+      <text x="734" y="302">PostgreSQL</text>
+    </g>
+    <g font-size="22" fill="#c9d0ff">
+      <text x="64" y="122">shifts, commands</text>
+      <text x="64" y="247">cards, comments</text>
+      <text x="64" y="372">DMs, member list</text>
+      <text x="990" y="136">commands,</text>
+      <text x="990" y="166">posts, DMs</text>
+      <text x="734" y="338">shifts, badges, settings, records</text>
+    </g>
+    <g font-size="22" fill="#eef0ff">
+      <text x="394" y="142">Answers every web</text>
+      <text x="394" y="172">request, runs every</text>
+      <text x="394" y="202">scheduled job and</text>
+      <text x="394" y="232">owns the data.</text>
+      <text x="394" y="286">No Discord token.</text>
+      <text x="734" y="142">Shows it all.</text>
+      <text x="734" y="172">No database.</text>
+    </g>
+  </g>
+</svg>

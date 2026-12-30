@@ -101,7 +101,7 @@ async function renderHistory(
         : `Started <t:${Math.floor(session.startedAt.getTime() / 1000)}:R>`;
       return `${statusIcon(session.state)} **${statusLabel(session.state)}**\n🗓️ ${timing}\n⏱️ ${friendlyDuration(totals.totalMs)} total · ${friendlyDuration(totals.activeMs)} active · ${friendlyDuration(totals.inactiveMs)} inactive\n🆔 Session ID: \`${session.id}\``;
     }).join("\n\n")
-    : "👥 No sessions recorded yet.";
+    : "👥 No sessions recorded this year.";
 
   const components: Array<ActionRowBuilder<MessageActionRowComponentBuilder>> = [];
 
@@ -140,7 +140,7 @@ async function renderHistory(
         .setColor(BRAND_COLOR)
         .setTitle("📚 Session history")
         .setDescription(`👤 ${owner}\n\n${description}`)
-        .setFooter({ text: `Page ${page + 1} of ${pageCount}` })],
+        .setFooter({ text: `Page ${page + 1} of ${pageCount} · This year only` })],
       components,
     },
     outcome: {

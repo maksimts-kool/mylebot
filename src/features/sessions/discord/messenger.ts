@@ -1,5 +1,5 @@
 import {
-  ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, DiscordAPIError, EmbedBuilder, RESTJSONErrorCodes,
+  ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, DiscordAPIError, EmbedBuilder, PermissionFlagsBits, RESTJSONErrorCodes,
   type Client, type TextChannel,
 } from "discord.js";
 import type { SessionState } from "@prisma/client";
@@ -12,7 +12,7 @@ import { riskLabel } from "../../../shared/discord/risk.js";
 import { topCommandsLine } from "../../../shared/staff-activity.js";
 import { badgeByKey } from "../domain/badges.js";
 import type {
-  BadgeDm, DiscordMessageReference, SessionAnnouncementView, SessionMessageView, SessionRecordView, SessionsBotPort, UpsertResult,
+  BadgeDm, DiscordMessageReference, MemberAccess, SessionAnnouncementView, SessionMessageView, SessionRecordView, SessionsBotPort, UpsertResult,
 } from "../link.js";
 import { friendlyDuration } from "./commands/format.js";
 import { renderBadgeIcon } from "./profile-card.js";
@@ -99,7 +99,7 @@ export function renderSessionRecord(view: SessionRecordView): MessagePayload {
     fields.push(
       { name: "History", value: "​", inline: false },
       { name: `Total time (${view.history.reportYear})`, value: formatClock(view.history.yearMs), inline: true },
-      { name: "Previous session", value: view.history.previousEndedAt ? timestamp(view.history.previousEndedAt, "f") : "No previous session", inline: true },
+      { name: "Previous session", value: view.history.previousEndedAt ? timestamp(view.history.previousEndedAt, "f") : `None in ${view.history.reportYear}`, inline: true },
     );
   }
   const embed = new EmbedBuilder()
@@ -249,12 +249,27 @@ export class SessionMessenger {
     }
   }
 
+  /** Read from Discord every time: without the members intent, the cache does not follow role changes. */
+  async memberAccess(discordUserId: string): Promise<MemberAccess | null> {
+    this.requireReady();
+    const guild = await this.client.guilds.fetch(this.config.DISCORD_GUILD_ID);
+    try {
+      const member = await guild.members.fetch({ user: discordUserId, force: true });
+      return { roleIds: [...member.roles.cache.keys()], administrator: member.permissions.has(PermissionFlagsBits.Administrator) };
+    } catch (error) {
+      if (error instanceof DiscordAPIError
+        && (error.code === RESTJSONErrorCodes.UnknownMember || error.code === RESTJSONErrorCodes.UnknownUser)) return null;
+      throw error;
+    }
+  }
+
   /** The port the server half calls. */
   port(): SessionsBotPort {
     return {
       upsertMessage: (channelId, existing, view) => this.upsertMessage(channelId, existing, view),
       removeMessages: (messages) => this.removeMessages(messages),
       sendBadgeDm: (dm) => this.sendBadgeDm(dm),
+      memberAccess: (discordUserId) => this.memberAccess(discordUserId),
     };
   }
 }

@@ -84,7 +84,7 @@ describe("ingestion validation", () => {
     expect(transaction.badgeProgress.deleteMany).toHaveBeenCalledWith({ where: { robloxUserId: 1n } });
   });
 
-  it("purges a low-rank player's badges even after retention removed their identity", async () => {
+  it("purges a low-rank player's badges even after their identity is gone", async () => {
     const transaction = {
       identity: { findUnique: vi.fn().mockResolvedValue(null), delete: vi.fn() },
       badgeAward: { deleteMany: vi.fn() },
@@ -241,15 +241,14 @@ describe("ingestion validation", () => {
     expect(deleteMany).toHaveBeenCalledWith({ where: { receivedAt: { lt: new Date("2026-01-02T00:00:00Z") } } });
   });
 
-  it("hard-deletes completed sessions older than one year or shorter than one minute", async () => {
+  it("hard-deletes completed sessions shorter than one minute and keeps old ones", async () => {
     const transaction = {
       session: {
         findMany: vi.fn().mockResolvedValue([
-          { id: "old", endedAt: new Date("2025-01-31T23:59:59Z"), activeMilliseconds: 60_000n, inactiveMilliseconds: 0n, discordMessage: { channelId: "channel", messageId: "old-message" }, announcement: { channelId: "staff", messageId: "old-announcement" } },
-          { id: "short", endedAt: new Date("2026-01-15T00:00:00Z"), activeMilliseconds: 30_000n, inactiveMilliseconds: 20_000n, discordMessage: null, announcement: null },
-          { id: "kept", endedAt: new Date("2026-01-15T00:00:00Z"), activeMilliseconds: 60_000n, inactiveMilliseconds: 0n, discordMessage: null, announcement: null },
+          { id: "short", activeMilliseconds: 30_000n, inactiveMilliseconds: 20_000n, discordMessage: { channelId: "channel", messageId: "short-message" }, announcement: { channelId: "staff", messageId: "short-announcement" } },
+          { id: "sum-reaches", activeMilliseconds: 40_000n, inactiveMilliseconds: 40_000n, discordMessage: null, announcement: null },
         ]),
-        deleteMany: vi.fn().mockResolvedValue({ count: 2 }),
+        deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
       auditEntry: { deleteMany: vi.fn() },
       processedEvent: { deleteMany: vi.fn() },
@@ -258,17 +257,21 @@ describe("ingestion validation", () => {
     const db = { $transaction: vi.fn(async (operation) => operation(transaction)) };
     const cleanup = new SessionService(db as never, config);
 
-    await expect(cleanup.cleanupSessionData(new Date("2026-02-01T00:00:00Z"))).resolves.toEqual({
-      removedSessionCount: 2,
+    await expect(cleanup.cleanupSessionData()).resolves.toEqual({
+      removedSessionCount: 1,
       removedIdentityCount: 1,
       removedMessages: [
-        { channelId: "channel", messageId: "old-message" },
-        { channelId: "staff", messageId: "old-announcement" },
+        { channelId: "channel", messageId: "short-message" },
+        { channelId: "staff", messageId: "short-announcement" },
       ],
     });
-    expect(transaction.auditEntry.deleteMany).toHaveBeenCalledWith({ where: { sessionId: { in: ["old", "short"] } } });
-    expect(transaction.processedEvent.deleteMany).toHaveBeenCalledWith({ where: { sessionId: { in: ["old", "short"] } } });
-    expect(transaction.session.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ["old", "short"] }, state: "ENDED" } });
+    // Age is never a reason to delete: the query asks about recorded time alone.
+    expect(transaction.session.findMany.mock.calls[0]![0].where).toEqual({
+      state: "ENDED", activeMilliseconds: { lt: 60_000 }, inactiveMilliseconds: { lt: 60_000 },
+    });
+    expect(transaction.auditEntry.deleteMany).toHaveBeenCalledWith({ where: { sessionId: { in: ["short"] } } });
+    expect(transaction.processedEvent.deleteMany).toHaveBeenCalledWith({ where: { sessionId: { in: ["short"] } } });
+    expect(transaction.session.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ["short"] }, state: "ENDED" } });
     expect(transaction.identity.deleteMany).toHaveBeenCalledWith({ where: { sessions: { none: {} } } });
   });
 });

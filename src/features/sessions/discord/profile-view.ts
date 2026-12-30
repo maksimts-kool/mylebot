@@ -66,7 +66,7 @@ export function profileCardModel(input: {
     avatar: input.avatar,
     onShift: stats?.onShift ?? false,
     tiles: [
-      { label: "Past 12 months", value: stats ? compactDuration(stats.yearMs) : dash },
+      { label: "This year", value: stats ? compactDuration(stats.yearMs) : dash },
       { label: "This month", value: stats ? compactDuration(stats.monthMs) : dash },
       { label: "Shifts", value: stats ? String(stats.shifts) : dash },
       { label: "Avg shift", value: stats ? compactDuration(stats.averageMs) : dash },
