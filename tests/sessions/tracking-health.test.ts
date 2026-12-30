@@ -33,11 +33,11 @@ describe("session tracking health", () => {
 
   it("flags a missing logs channel, unreachable channels, and sessions the sweep left open", () => {
     const problems = trackingProblems({
-      trackingEnabled: true, logsChannelId: "", overdueSessions: 2, channelProblems: ["Staff chat channel is missing: Embed Links."],
+      trackingEnabled: true, logsChannelId: "", overdueSessions: 2, channelProblems: ["Logs channel is missing: Embed Links."],
     });
     expect(problems).toEqual([
       "No logs channel set — shifts are not published.",
-      "Staff chat channel is missing: Embed Links.",
+      "Logs channel is missing: Embed Links.",
       "2 live sessions are past the heartbeat deadline — the sweep is not closing them.",
     ]);
   });
@@ -54,14 +54,14 @@ describe("session tracking health", () => {
   });
 
   it("says nothing about an unset channel, or before the gateway is ready to judge", () => {
-    expect(channelProblem(clientWith({}) as never, "", "Staff chat channel")).toBeNull();
+    expect(channelProblem(clientWith({}) as never, "", "Logs channel")).toBeNull();
     expect(channelProblem(clientWith({}, false) as never, "9", "Logs channel")).toBeNull();
   });
 
   it("counts live sessions past the heartbeat deadline plus the sweep's grace", async () => {
     const count = vi.fn().mockResolvedValueOnce(4).mockResolvedValueOnce(1);
     const db = { session: { count }, processedEvent: { findFirst: vi.fn().mockResolvedValue({ receivedAt: new Date("2026-11-04T12:00:00Z") }) } };
-    const settings = { get: vi.fn().mockResolvedValue({ trackingEnabled: true, logsChannelId: "1", staffChannelId: "" }) };
+    const settings = { get: vi.fn().mockResolvedValue({ trackingEnabled: true, logsChannelId: "1" }) };
     // The counts come from the server half; the channel check is the bot's own.
     const sessions = sessionsServerPort({
       db: db as never, config: { HEARTBEAT_STALE_SECONDS: 75 } as never, settings: settings as never,

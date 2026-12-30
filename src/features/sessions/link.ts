@@ -22,7 +22,7 @@ export type DiscordMessageReference = { channelId: string; messageId: string };
 /** Whose history to show: a tracked identity, or a Bloxlink-mapped member it has never seen. */
 export type HistorySubject = { identityId: string } | { discordUserId: string };
 
-/** One session as `/session active` and the "More info" button show it. */
+/** One session as `/session active` shows it. */
 export type SessionDetail = Session & {
   identity: Identity;
   segments: TimeSegment[];
@@ -92,8 +92,6 @@ export interface SessionsServerPort {
   liveSessionFor(discordUserId: string, isSelf: boolean): Promise<SessionDetail>;
   /** Everybody on shift right now, longest-running first. */
   liveRoster(): Promise<LiveSession[]>;
-  /** One session for the "More info" button. Throws when it is gone. */
-  sessionDetails(sessionId: string): Promise<SessionDetail>;
   /** A tracked identity's sessions from the current calendar year, newest first, or null when it is gone. */
   history(identityId: string): Promise<SessionHistory | null>;
   /** A completed session that may be managed by hand. Throws when it may not. */
@@ -113,7 +111,6 @@ export interface SessionsServerPort {
   badgeGuide(discordUserId: string): Promise<{ robloxUsername: string; standing: BadgeStanding } | null>;
   trackingOverview(): Promise<TrackingOverview>;
   setLogsChannel(channelId: string): Promise<void>;
-  setStaffChannel(channelId: string): Promise<void>;
   setTrackingEnabled(enabled: boolean): Promise<void>;
 }
 
@@ -121,7 +118,6 @@ export interface SessionsServerPort {
 
 /** The full, permanent record of a shift in the logs channel. */
 export type SessionRecordView = {
-  kind: "record";
   sessionId: string;
   identityId: string;
   state: SessionState;
@@ -138,21 +134,6 @@ export type SessionRecordView = {
   /** Only on a finished shift: the year so far and when the one before it ended. */
   history: { reportYear: string; yearMs: number; previousEndedAt: Date | null } | null;
 };
-
-/** The short announcement in the staff chat. */
-export type SessionAnnouncementView = {
-  kind: "announcement";
-  sessionId: string;
-  state: SessionState;
-  startedAt: Date;
-  endedAt: Date | null;
-  deletedAt: Date | null;
-  robloxUsername: string;
-  discordUserId: string | null;
-  totals: Totals;
-};
-
-export type SessionMessageView = SessionRecordView | SessionAnnouncementView;
 
 /**
  * What became of one message. `posted` means a new message now exists and
@@ -177,7 +158,7 @@ export type MemberAccess = { roleIds: string[]; administrator: boolean };
 /** What the server half asks of Discord for this feature. */
 export interface SessionsBotPort {
   /** Edits the message the session owns in `channelId`, or posts a new one. */
-  upsertMessage(channelId: string, existing: DiscordMessageReference | null, view: SessionMessageView): Promise<UpsertResult>;
+  upsertMessage(channelId: string, existing: DiscordMessageReference | null, view: SessionRecordView): Promise<UpsertResult>;
   /** Takes messages down. One already gone counts as taken down. */
   removeMessages(messages: DiscordMessageReference[]): Promise<void>;
   /**

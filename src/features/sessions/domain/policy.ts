@@ -10,14 +10,6 @@ export const MINIMUM_SESSION_MILLISECONDS = 60_000;
 export const SWEEP_GRACE_MS = 60_000;
 
 /**
- * How long a staff-chat announcement stays up once its shift is over. The
- * announcement is a notification, not a record — the logs channel keeps the
- * permanent copy — so it is taken down shortly after the shift settles instead
- * of accumulating in the channel staff actually talk in.
- */
-export const ANNOUNCEMENT_RETENTION_MILLISECONDS = 5 * 60_000;
-
-/**
  * How long somebody has to have stopped being staff before everything held
  * about them is deleted. Leaving the group by mistake, or a role that drops off
  * for an hour, must not cost anybody their history.
@@ -44,35 +36,6 @@ export const RESTORE_WINDOW_MILLISECONDS = 7 * 24 * 60 * 60_000;
 /** Finished sessions changed at or after this instant are re-rendered on startup. */
 export function restoreCutoff(now = new Date()): Date {
   return new Date(now.getTime() - RESTORE_WINDOW_MILLISECONDS);
-}
-
-/** A session's announcement only counts the shift's own outcome, never a later edit. */
-export type AnnouncementTimingLike = {
-  endedAt: Date | null;
-  deletedAt: Date | null;
-};
-
-/**
- * The instant a shift's announcement stopped changing: when the shift ended,
- * or when a still-running shift was removed. `null` while it is still live.
- */
-export function announcementSettledAt(session: AnnouncementTimingLike): Date | null {
-  return session.endedAt ?? session.deletedAt;
-}
-
-/** Announcements settled at or before this instant are due to be taken down. */
-export function announcementRetentionCutoff(now = new Date()): Date {
-  return new Date(now.getTime() - ANNOUNCEMENT_RETENTION_MILLISECONDS);
-}
-
-/**
- * True once a settled announcement has outlived its retention. The publisher
- * checks this too, so a refresh cannot repost an announcement the cleanup has
- * already taken down.
- */
-export function announcementRetentionElapsed(session: AnnouncementTimingLike, now = new Date()): boolean {
-  const settledAt = announcementSettledAt(session);
-  return settledAt !== null && settledAt.getTime() <= announcementRetentionCutoff(now).getTime();
 }
 
 export type SessionTimingLike = {

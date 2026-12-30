@@ -19,14 +19,14 @@ import { presetDates, renderLeaderboard } from "./leaderboard.js";
 import { showBadgeGuide, showProfile } from "./profile.js";
 import {
   addSession, editEnded, removeSession, reopenSessionForm, showActive, showAddModal, showEditEndedModal, showManagePanel,
-  showSessionDetails, showView,
+  showView,
 } from "./session-commands.js";
 import { SESSION_RETRY_PREFIX } from "./session-form.js";
 
 /** Component identifiers this feature answers for. Everything else is another feature's. */
 const EXACT_CUSTOM_IDS = new Set<string>(["leaderboard-user", HISTORY_IDS.manage]);
 const CUSTOM_ID_PREFIXES = [
-  "refresh:", "details:", "history:", HISTORY_IDS.page,
+  "refresh:", "history:", HISTORY_IDS.page,
   "leaderboard:", "editended:", "remove:", HISTORY_IDS.add, SESSION_RETRY_PREFIX,
 ];
 
@@ -128,10 +128,6 @@ export class SessionCommandHandler {
       const sessionId = interaction.customId.slice(8);
       await this.ctx.sessions.refresh(sessionId);
       return { did: "refreshed the session message", fields: { sessionId } };
-    }
-    if (interaction.customId.startsWith("details:")) {
-      await this.ctx.requirePermission(interaction, PermissionLevel.STAFF);
-      return showSessionDetails(this.ctx, interaction, interaction.customId.slice("details:".length));
     }
     if (interaction.customId.startsWith("history:")) {
       await this.ctx.requirePermission(interaction, PermissionLevel.STAFF);

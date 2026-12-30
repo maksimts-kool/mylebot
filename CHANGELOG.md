@@ -4,7 +4,7 @@ All notable changes are recorded here.
 
 ## Unreleased
 
-_Nothing yet._
+- Removed the **Session started** / **Session ended** messages from staff chat, along with their **More info** button and the staff chat channel setting on the **Session tracking** page of `/config`. The session record in the logs channel is unchanged. Announcements still up when you update are taken down once the bot connects. Nothing to do when updating.
 
 ## 0.17.3 - 2026-12-30
 

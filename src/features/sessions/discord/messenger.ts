@@ -12,9 +12,8 @@ import { riskLabel } from "../../../shared/discord/risk.js";
 import { topCommandsLine } from "../../../shared/staff-activity.js";
 import { badgeByKey } from "../domain/badges.js";
 import type {
-  BadgeDm, DiscordMessageReference, MemberAccess, SessionAnnouncementView, SessionMessageView, SessionRecordView, SessionsBotPort, UpsertResult,
+  BadgeDm, DiscordMessageReference, MemberAccess, SessionRecordView, SessionsBotPort, UpsertResult,
 } from "../link.js";
-import { friendlyDuration } from "./commands/format.js";
 import { renderBadgeIcon } from "./profile-card.js";
 import { awardSentence } from "./profile-view.js";
 import { statusColor, statusIcon, statusName } from "./session-embed.js";
@@ -59,16 +58,6 @@ export function buildSessionActionRow(session: {
     ...(session.state !== "ENDED" ? [new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel("Join Server").setURL(`https://www.roblox.com/games/start?placeId=${session.placeId}&gameInstanceId=${encodeURIComponent(session.jobId)}`)] : []),
     new ButtonBuilder().setCustomId(`history:${session.identityId}`).setStyle(ButtonStyle.Secondary).setLabel("View History"),
     ...(session.state !== "ENDED" ? [new ButtonBuilder().setCustomId(`refresh:${session.id}`).setStyle(ButtonStyle.Primary).setLabel("Refresh")] : []),
-  );
-}
-
-/**
- * The staff-chat announcement stays deliberately short; everything
- * `/session active` would show sits behind this button instead.
- */
-export function buildAnnouncementActionRow(sessionId: string): ActionRowBuilder<ButtonBuilder> {
-  return new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(`details:${sessionId}`).setStyle(ButtonStyle.Primary).setLabel("More info"),
   );
 }
 
@@ -119,40 +108,6 @@ export function renderSessionRecord(view: SessionRecordView): MessagePayload {
 }
 
 /**
- * A single short message in the staff chat channel: the member is mentioned
- * outside the embed when their shift starts, and that same message is edited
- * when it ends.
- */
-export function renderSessionAnnouncement(view: SessionAnnouncementView): MessagePayload {
-  const ended = view.state === "ENDED";
-  const name = `**${view.robloxUsername}**`;
-  const started = timestamp(view.startedAt, "R");
-  const embed = new EmbedBuilder()
-    .setFooter({ text: `Session ${view.sessionId}` })
-    .setColor(view.deletedAt ? statusColor("ENDED") : statusColor(view.state));
-  if (view.deletedAt) {
-    embed.setTitle("🗑️ Session removed").setDescription(`${name}'s shift was removed from the statistics.`);
-  } else if (ended) {
-    embed
-      .setTitle("✅ Session ended")
-      .setDescription([
-        `${name} finished their shift.`,
-        `⏱️ ${friendlyDuration(view.totals.totalMs)} total · ${friendlyDuration(view.totals.activeMs)} active`,
-        `🗓️ Started ${started}${view.endedAt ? ` · ended ${timestamp(view.endedAt, "R")}` : ""}`,
-      ].join("\n"));
-  } else {
-    embed
-      .setTitle("🟢 Session started")
-      .setDescription(`${name} is on shift.\n🗓️ Started ${started}`);
-  }
-  return {
-    content: view.discordUserId ? `<@${view.discordUserId}>` : view.robloxUsername,
-    embeds: [embed],
-    components: view.deletedAt ? [] : [buildAnnouncementActionRow(view.sessionId)],
-  };
-}
-
-/**
  * Session tracking's hands in Discord. The server half decides what each
  * message says and which message a session owns; this posts, edits and takes
  * messages down, and says what it did.
@@ -187,14 +142,10 @@ export class SessionMessenger {
    * that moved channel, or that somebody deleted, is replaced rather than
    * treated as an error.
    */
-  async upsertMessage(channelId: string, existing: DiscordMessageReference | null, view: SessionMessageView): Promise<UpsertResult> {
+  async upsertMessage(channelId: string, existing: DiscordMessageReference | null, view: SessionRecordView): Promise<UpsertResult> {
     this.requireReady();
-    const payload = view.kind === "record" ? renderSessionRecord(view) : renderSessionAnnouncement(view);
-    const what = view.kind === "record" ? "session record" : "shift announcement";
+    const payload = renderSessionRecord(view);
     const state = messageState(view);
-    // The announcement is only ever edited when a shift settles, so each edit is
-    // news. The record is edited on every refresh, which is not.
-    const editsAreNews = view.kind === "announcement";
     const channel = await this.client.channels.fetch(channelId) as TextChannel;
     const fields = { actor: view.robloxUsername, sessionId: view.sessionId, channel: channel.name ? `#${channel.name}` : undefined };
     if (existing) {
@@ -205,7 +156,8 @@ export class SessionMessenger {
           // Editing by id is one call; fetching the message first would be two
           // for every live session on every refresh.
           await channel.messages.edit(existing.messageId, payload);
-          this.log[editsAreNews ? "info" : "debug"](fields, `Updated the ${what}: ${state}`);
+          // Every refresh edits the record, so an edit is not news.
+          this.log.debug(fields, `Updated the session record: ${state}`);
           return { status: "edited" };
         } catch (error) {
           if (!(error instanceof DiscordAPIError) || error.code !== 10008) throw error;
@@ -213,7 +165,7 @@ export class SessionMessenger {
       }
     }
     const message = await channel.send(payload);
-    this.log.info(fields, existing ? `Reposted the ${what}, the old message was gone: ${state}` : `Posted the ${what}: ${state}`);
+    this.log.info(fields, existing ? `Reposted the session record, the old message was gone: ${state}` : `Posted the session record: ${state}`);
     return { status: "posted", channelId: channel.id, messageId: message.id };
   }
 

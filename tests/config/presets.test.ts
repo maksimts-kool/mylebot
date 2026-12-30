@@ -140,13 +140,12 @@ describe("every configuration page", () => {
   it("uses the panel's house style, so the pages read as one surface", async () => {
     const sessions = {
       trackingOverview: vi.fn().mockResolvedValue({
-        settings: { trackingEnabled: true, logsChannelId: "1", staffChannelId: "" },
+        settings: { trackingEnabled: true, logsChannelId: "1" },
         liveSessions: 0,
         overdueSessions: 0,
         lastEventAt: null,
       }),
       setLogsChannel: vi.fn(),
-      setStaffChannel: vi.fn(),
       setTrackingEnabled: vi.fn(),
     };
     const roles = {

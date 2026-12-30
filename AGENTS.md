@@ -8,7 +8,7 @@ These docs hold invariants the code alone does not explain. Read the matching on
 
 | When the change touches | Read |
 | --- | --- |
-| Session messages in Discord: the logs record, the staff-chat announcement, refresh, restore, or `publisher.ts` / `messenger.ts` | [`docs/agents/session-publishing.md`](docs/agents/session-publishing.md) |
+| Session messages in Discord: the logs record, refresh, restore, or `publisher.ts` / `messenger.ts` | [`docs/agents/session-publishing.md`](docs/agents/session-publishing.md) |
 | Deleting people or their data: the low-rank purge, the former-staff check, or a new table that stores something about a person | [`docs/agents/data-removal.md`](docs/agents/data-removal.md) |
 | Badges, hours, monthly ranking, the `/profile` card, or badge artwork | [`docs/agents/badges.md`](docs/agents/badges.md) |
 | Anything in `src/features/taiga/`: cards, forum posts, tags, webhooks, reconcile | [`docs/agents/taiga.md`](docs/agents/taiga.md) |

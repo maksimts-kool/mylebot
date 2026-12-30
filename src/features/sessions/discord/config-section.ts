@@ -14,7 +14,7 @@ const META: ConfigSectionMeta = {
   emoji: "🎮",
 };
 
-const ACTIONS = { logs: "logs", staff: "staff", toggle: "toggle" } as const;
+const ACTIONS = { logs: "logs", toggle: "toggle" } as const;
 
 /** What the publisher needs in a channel to post, edit, and find its messages. */
 const CHANNEL_PERMISSIONS = [
@@ -64,7 +64,7 @@ export function channelProblem(client: Client, channelId: string, label: string)
  * it is healthy. The counts come from the server half; whether the bot can
  * post to each channel is read off the gateway here.
  */
-export function trackingConfigSection(client: Client, sessions: Pick<SessionsServerPort, "trackingOverview" | "setLogsChannel" | "setStaffChannel" | "setTrackingEnabled">): ConfigSection {
+export function trackingConfigSection(client: Client, sessions: Pick<SessionsServerPort, "trackingOverview" | "setLogsChannel" | "setTrackingEnabled">): ConfigSection {
   async function view(): Promise<ConfigView> {
     const { settings: current, liveSessions, overdueSessions, lastEventAt } = await sessions.trackingOverview();
     const problems = trackingProblems({
@@ -73,7 +73,6 @@ export function trackingConfigSection(client: Client, sessions: Pick<SessionsSer
       overdueSessions,
       channelProblems: [
         channelProblem(client, current.logsChannelId, "Logs channel"),
-        channelProblem(client, current.staffChannelId, "Staff chat channel"),
       ].filter((problem): problem is string => problem !== null),
     });
 
@@ -81,14 +80,12 @@ export function trackingConfigSection(client: Client, sessions: Pick<SessionsSer
       fields: [
         field("Tracking", enabledValue(current.trackingEnabled)),
         field("Logs channel", channelValue(current.logsChannelId)),
-        field("Staff chat channel", channelValue(current.staffChannelId)),
         field("Live sessions", countValue(liveSessions)),
         field("Last Roblox event", timeValue(lastEventAt, "R", "None on record")),
         note("Health", problemsValue(problems)),
       ],
       rows: [
         textChannelSelect(META, ACTIONS.logs, "Choose the session logs channel"),
-        textChannelSelect(META, ACTIONS.staff, "Choose the staff chat channel for shift announcements"),
         configRow(toggleButton(META, ACTIONS.toggle, current.trackingEnabled, "tracking"), refreshButton(META)),
       ],
     });
@@ -97,10 +94,6 @@ export function trackingConfigSection(client: Client, sessions: Pick<SessionsSer
   async function apply(interaction: ConfigComponentInteraction, action: string): Promise<ConfigView | null> {
     if (action === ACTIONS.logs) {
       await sessions.setLogsChannel(selectedChannel(interaction, "text", "Choose a text channel for session logs").id);
-      return null;
-    }
-    if (action === ACTIONS.staff) {
-      await sessions.setStaffChannel(selectedChannel(interaction, "text", "Choose a text channel for staff announcements").id);
       return null;
     }
     const enable = toggleChoice(action, ACTIONS.toggle);

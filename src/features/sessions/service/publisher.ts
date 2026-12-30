@@ -9,24 +9,10 @@ import type { RuntimeSettingsService } from "../../../shared/runtime-settings.js
 import { commandActivityDuring } from "../../../shared/staff-activity.js";
 import { totalsForPeriod, type Totals } from "../domain/accounting.js";
 import {
-  MINIMUM_SESSION_MILLISECONDS, announcementRetentionElapsed, restoreCutoff, sessionMeetsMinimum,
+  MINIMUM_SESSION_MILLISECONDS, restoreCutoff, sessionMeetsMinimum,
 } from "../domain/policy.js";
 import { calendarYearRange } from "../domain/reporting.js";
-import type {
-  DiscordMessageReference, SessionAnnouncementView, SessionMessageView, SessionRecordView, SessionsBotPort,
-} from "../link.js";
-
-/**
- * How a session remembers the message it owns in one channel. `claim` is the
- * race-safe half: the row's `sessionId` is unique, so exactly one writer can
- * claim it, and whoever loses knows the message it just sent is a duplicate.
- */
-type MessageStore = {
-  /** Records a message posted where the session had none. False means another writer won. */
-  claim: (channelId: string, messageId: string) => Promise<boolean>;
-  /** Points the session at a replacement for a message that is already gone. */
-  replace: (channelId: string, messageId: string) => Promise<void>;
-};
+import type { DiscordMessageReference, SessionRecordView, SessionsBotPort } from "../link.js";
 
 type SessionRecord = {
   id: string;
@@ -41,12 +27,11 @@ type SessionRecord = {
   jobId: string;
   identity: { robloxUserId: bigint; robloxUsername: string; discordUserId: string | null };
   discordMessage: { channelId: string; messageId: string } | null;
-  announcement: { channelId: string; messageId: string } | null;
 };
 
 /**
  * Decides what a session looks like in Discord and keeps the rows that say
- * which messages it owns. Discord itself is the bot half's: this asks it to
+ * which message it owns. Discord itself is the bot half's: this asks it to
  * edit or post, and records whatever it says it did.
  *
  * Discord is a projection here, never the source of session truth, so every
@@ -112,7 +97,7 @@ export class SessionPublisher {
   }
 
   /**
-   * Brings a session's messages up to date, one refresh at a time per session.
+   * Brings a session's message up to date, one refresh at a time per session.
    * Callers queue behind each other rather than racing, so the message a
    * session owns is read after the previous pass has finished writing it.
    */
@@ -130,35 +115,30 @@ export class SessionPublisher {
 
   private async publishSession(sessionId: string, includeDeleted: boolean): Promise<void> {
     const settings = await this.settings.get();
-    if (!settings.logsChannelId && !settings.staffChannelId) return;
+    if (!settings.logsChannelId) return;
     const session = await this.db.session.findUnique({
-      where: { id: sessionId }, include: { identity: true, segments: true, discordMessage: true, announcement: true },
+      where: { id: sessionId }, include: { identity: true, segments: true, discordMessage: true },
     });
     if (!session || (session.deletedAt && !includeDeleted)) return;
-    // Accounting stops at the end of the shift; the announcement's retention is
-    // measured against the wall clock, so the two instants are kept apart.
-    const at = new Date();
-    const now = session.endedAt ?? at;
+    const now = session.endedAt ?? new Date();
     const totals = totalsForPeriod(session.segments, session.startedAt, now, now);
 
-    // A record too short to count is not a record at all: take both of its
-    // messages back down rather than leaving them behind.
+    // A record too short to count is not a record at all: take its message back
+    // down rather than leaving it behind.
     if (session.state === "ENDED" && totals.totalMs < MINIMUM_SESSION_MILLISECONDS) {
-      const stale = [session.discordMessage, session.announcement].filter((message) => message !== null);
-      if (stale.length) {
-        await this.discord.removeMessages(stale.map(({ channelId, messageId }) => ({ channelId, messageId })));
+      if (session.discordMessage) {
+        const { channelId, messageId } = session.discordMessage;
+        await this.discord.removeMessages([{ channelId, messageId }]);
         await this.db.discordMessage.deleteMany({ where: { sessionId: session.id } });
-        await this.db.sessionAnnouncement.deleteMany({ where: { sessionId: session.id } });
         this.log.info(
-          { actor: session.identity.robloxUsername, sessionId: session.id, messages: stale.length },
-          "Took down the messages of a shift shorter than a minute",
+          { actor: session.identity.robloxUsername, sessionId: session.id },
+          "Took down the record of a shift shorter than a minute",
         );
       }
       return;
     }
 
-    if (settings.logsChannelId) await this.publishLog(session, settings.logsChannelId, totals, now);
-    if (settings.staffChannelId) await this.publishAnnouncement(session, settings.staffChannelId, totals, at);
+    await this.publishLog(session, settings.logsChannelId, totals, now);
   }
 
   private async discordUserFor(session: SessionRecord): Promise<string | null> {
@@ -193,7 +173,6 @@ export class SessionPublisher {
       history = { reportYear, yearMs, previousEndedAt: previous?.endedAt ?? null };
     }
     const view: SessionRecordView = {
-      kind: "record",
       sessionId: session.id,
       identityId: session.identityId,
       state: session.state,
@@ -209,63 +188,18 @@ export class SessionPublisher {
       commands,
       history,
     };
-    await this.publish(session.discordMessage, logsChannelId, view, {
-      claim: (channelId, messageId) => this.claim(
-        () => this.db.discordMessage.create({ data: { sessionId: session.id, channelId, messageId } }),
-      ),
-      replace: (channelId, messageId) => this.db.discordMessage.upsert({
-        where: { sessionId: session.id },
-        create: { sessionId: session.id, channelId, messageId },
-        update: { channelId, messageId },
-      }).then(() => undefined),
-    });
+    await this.publish(session.discordMessage, logsChannelId, view);
   }
 
   /**
-   * A single short message in the staff chat channel: the member is mentioned
-   * outside the embed when their shift starts, and that same message is edited
-   * when it ends. Nothing about it changes while the shift is running, so a
-   * live session is left alone instead of being edited on every refresh.
-   *
-   * The announcement is temporary — the `announcement cleanup` job takes it
-   * down once the shift has been settled for its retention window — so past
-   * that point this publishes nothing rather than reposting an old shift.
+   * Records a message posted where the session had none. The row's `sessionId`
+   * is unique, so a duplicate-key failure is the answer, not an error: another
+   * writer already owns the session's message, and the one just sent is a
+   * duplicate.
    */
-  private async publishAnnouncement(session: SessionRecord, staffChannelId: string, totals: Totals, now: Date): Promise<void> {
-    const settled = session.state === "ENDED" || session.deletedAt !== null;
-    if (session.announcement && !settled) return;
-    if (settled && announcementRetentionElapsed(session, now)) return;
-    const view: SessionAnnouncementView = {
-      kind: "announcement",
-      sessionId: session.id,
-      state: session.state,
-      startedAt: session.startedAt,
-      endedAt: session.endedAt,
-      deletedAt: session.deletedAt,
-      robloxUsername: session.identity.robloxUsername,
-      discordUserId: await this.discordUserFor(session),
-      totals,
-    };
-    await this.publish(session.announcement, staffChannelId, view, {
-      claim: (channelId, messageId) => this.claim(
-        () => this.db.sessionAnnouncement.create({ data: { sessionId: session.id, channelId, messageId } }),
-      ),
-      replace: (channelId, messageId) => this.db.sessionAnnouncement.upsert({
-        where: { sessionId: session.id },
-        create: { sessionId: session.id, channelId, messageId },
-        update: { channelId, messageId },
-      }).then(() => undefined),
-    });
-  }
-
-  /**
-   * Runs an insert whose unique `sessionId` decides the winner. A duplicate-key
-   * failure is the answer, not an error: somebody else already owns the
-   * session's message in that channel.
-   */
-  private async claim(insert: () => Promise<unknown>): Promise<boolean> {
+  private async claim(sessionId: string, channelId: string, messageId: string): Promise<boolean> {
     try {
-      await insert();
+      await this.db.discordMessage.create({ data: { sessionId, channelId, messageId } });
       return true;
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return false;
@@ -283,25 +217,29 @@ export class SessionPublisher {
   private async publish(
     existing: DiscordMessageReference | null,
     channelId: string,
-    view: SessionMessageView,
-    store: MessageStore,
+    view: SessionRecordView,
   ): Promise<void> {
     const reference = existing ? { channelId: existing.channelId, messageId: existing.messageId } : null;
     const result = await this.discord.upsertMessage(channelId, reference, view);
     if (result.status === "edited") return;
     if (existing) {
-      await store.replace(result.channelId, result.messageId);
+      const { channelId, messageId } = result;
+      await this.db.discordMessage.upsert({
+        where: { sessionId: view.sessionId },
+        create: { sessionId: view.sessionId, channelId, messageId },
+        update: { channelId, messageId },
+      });
       return;
     }
-    if (await store.claim(result.channelId, result.messageId)) return;
+    if (await this.claim(view.sessionId, result.channelId, result.messageId)) return;
     this.log.debug({ messageId: result.messageId, sessionId: view.sessionId }, "Discarded a duplicate session message");
     await this.removeMessages([{ channelId: result.channelId, messageId: result.messageId }]);
   }
 
   /**
    * Catches Discord up once the gateway is ready: removals queued while it was
-   * not, every live session, every announcement still up, and the finished
-   * records whose session changed recently enough to have changed unseen.
+   * not, every live session, and the finished records whose session changed
+   * recently enough to have changed unseen.
    * Returns how many sessions it brought up to date.
    */
   async restore(now = new Date()): Promise<number> {
@@ -312,7 +250,6 @@ export class SessionPublisher {
         deletedAt: null,
         OR: [
           { state: { not: "ENDED" } },
-          { announcement: { isNot: null } },
           { discordMessage: { isNot: null }, updatedAt: { gte: restoreCutoff(now) } },
         ],
       },
@@ -320,5 +257,18 @@ export class SessionPublisher {
     });
     await this.refreshMany(sessions.map(({ id }) => id));
     return sessions.length;
+  }
+
+  /**
+   * Earlier versions also announced each shift in a staff chat channel. This
+   * takes down whatever they left up, and returns how many messages that was.
+   * The rows go last, so an unreachable bot leaves them for the next pass.
+   */
+  async removeLegacyAnnouncements(): Promise<number> {
+    const left = await this.db.sessionAnnouncement.findMany({ select: { id: true, channelId: true, messageId: true } });
+    if (!left.length) return 0;
+    if (!await this.removeMessages(left.map(({ channelId, messageId }) => ({ channelId, messageId })))) return 0;
+    const removed = await this.db.sessionAnnouncement.deleteMany({ where: { id: { in: left.map(({ id }) => id) } } });
+    return removed.count;
   }
 }

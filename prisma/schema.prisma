@@ -89,8 +89,8 @@ model DiscordMessage {
   updatedAt DateTime @updatedAt
 }
 
-/// One announcement message per session in the staff chat channel, kept apart
-/// from the session-log message so the two channels are independent.
+/// Staff chat announcements posted by earlier versions. Nothing writes these any
+/// more; the rows only say which leftover messages still have to be taken down.
 model SessionAnnouncement {
   id        String   @id @default(cuid())
   sessionId String   @unique
@@ -104,7 +104,7 @@ model SessionAnnouncement {
 model RuntimeSettings {
   id              String   @id
   logsChannelId   String?
-  /// Staff chat channel the bot announces shifts in. Empty disables announcements.
+  /// Unused: where earlier versions announced shifts. Kept so a rollback still works.
   staffChannelId  String?
   trackingEnabled Boolean  @default(true)
   createdAt       DateTime @default(now())

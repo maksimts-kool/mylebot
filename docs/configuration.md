@@ -25,7 +25,7 @@ Optional features switch on when their variables are set:
 
 ## In Discord
 
-A server administrator sets everything else with `/config`: tracking on/off, the logs and staff chat channels, command logs, Taiga forums, and which roles get Staff, Admin, or Manager access. Each page shows a health check when something is wrong.
+A server administrator sets everything else with `/config`: tracking on/off, the logs channel, command logs, Taiga forums, and which roles get Staff, Admin, or Manager access. Each page shows a health check when something is wrong.
 
 The bot needs **View Channel**, **Send Messages**, **Embed Links**, and **Read Message History** in the channels it posts to. Some features need more:
 

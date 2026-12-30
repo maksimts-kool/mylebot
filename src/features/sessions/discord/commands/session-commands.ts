@@ -167,20 +167,6 @@ async function replyActiveRoster(ctx: SessionCommandContext, interaction: ChatIn
   return { did: `sent the list of who is on shift`, fields: { live: sessions.length } };
 }
 
-/**
- * The "More info" button on a published session message: everything
- * `/session active` would show for that one session, privately.
- */
-export async function showSessionDetails(ctx: SessionCommandContext, interaction: ButtonInteraction, id: string): Promise<InteractionOutcome> {
-  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-  const session = await ctx.sessions.sessionDetails(id);
-  await interaction.editReply({ embeds: [sessionDetailEmbed(session)] });
-  return {
-    did: `sent the details of ${session.identity.robloxUsername}'s session privately`,
-    fields: { sessionId: id, state: session.state, commands: session.commands.total },
-  };
-}
-
 export async function addSession(
   ctx: SessionCommandContext,
   interaction: ModalSubmitInteraction,

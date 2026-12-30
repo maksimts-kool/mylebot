@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { localPeer, PortRegistry } from "../../src/core/link.js";
 import { createLogger } from "../../src/core/logger.js";
-import { buildAnnouncementActionRow, buildSessionActionRow, SessionMessenger } from "../../src/features/sessions/discord/messenger.js";
+import { buildSessionActionRow, SessionMessenger } from "../../src/features/sessions/discord/messenger.js";
 import { SESSIONS_PORT, type SessionsBotPort } from "../../src/features/sessions/link.js";
 import { SessionPublisher } from "../../src/features/sessions/service/publisher.js";
 
@@ -29,9 +29,9 @@ const startedAt = new Date("2026-01-01T00:00:00Z");
 const endedAt = new Date("2026-01-01T02:00:00Z");
 
 /**
- * Announcement retention is measured against the wall clock, so these fixtures
- * only mean anything relative to a pinned "now". Only `Date` is faked; the
- * publisher's own awaits stay real.
+ * A live shift's totals run to the wall clock, so these fixtures only mean
+ * anything relative to a pinned "now". Only `Date` is faked; the publisher's
+ * own awaits stay real.
  */
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -42,14 +42,13 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** A shift that finished at `endedAt`, with the announcement it already owns. */
+/** A shift that finished at `endedAt`. */
 function endedSession(overrides: Record<string, unknown> = {}) {
   return liveSession({
     state: "ENDED",
     endedAt,
     lastEventAt: endedAt,
     segments: [{ state: "ACTIVE", startedAt, endedAt }],
-    announcement: { channelId: "staff", messageId: "announcement-1" },
     ...overrides,
   });
 }
@@ -69,7 +68,6 @@ function liveSession(overrides: Record<string, unknown> = {}) {
     segments: [{ state: "ACTIVE", startedAt, endedAt: null }],
     identity: { robloxUserId: 1n, robloxUsername: "Tester", discordUserId: "42" },
     discordMessage: null,
-    announcement: null,
     ...overrides,
   };
 }
@@ -118,7 +116,10 @@ function publisherFor(
   const db = {
     session: { findUnique: vi.fn().mockResolvedValue(session), findMany: vi.fn().mockResolvedValue([]) },
     discordMessage: { create: vi.fn().mockResolvedValue({}), upsert: vi.fn().mockResolvedValue({}), deleteMany: vi.fn() },
-    sessionAnnouncement: { create: vi.fn().mockResolvedValue({}), upsert: vi.fn().mockResolvedValue({}), deleteMany: vi.fn() },
+    sessionAnnouncement: {
+      findMany: vi.fn().mockResolvedValue([] as Array<{ id: string; channelId: string; messageId: string }>),
+      deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
+    },
     commandLogEntry: { groupBy: vi.fn().mockResolvedValue(commandGroups) },
   };
   const config = { REPORT_TIMEZONE: "Europe/Tallinn" } as never;
@@ -128,7 +129,7 @@ function publisherFor(
     db as never,
     config,
     { discordForRoblox: vi.fn() } as never,
-    { get: vi.fn().mockResolvedValue({ trackingEnabled: true, logsChannelId: "", staffChannelId: "", ...settings }) } as never,
+    { get: vi.fn().mockResolvedValue({ trackingEnabled: true, logsChannelId: "", ...settings }) } as never,
     localPeer(botPorts).port<SessionsBotPort>(SESSIONS_PORT),
     silent,
   );
@@ -151,9 +152,6 @@ describe("session message controls", () => {
     expect(labelsFor("ENDED")).toEqual(["View History"]);
   });
 
-  it("gives the staff announcement a single details button", () => {
-    expect(labelsOf(buildAnnouncementActionRow("session-1"))).toEqual(["More info"]);
-  });
 });
 
 describe("session log message", () => {
@@ -205,109 +203,82 @@ describe("session log message", () => {
     expect(payload.embeds[0]!.toJSON().fields?.map((field) => field.name)).not.toContain("Commands run");
   });
 
-  it("is not published at all when only the staff channel is configured", async () => {
-    const { publisher, channels, db } = publisherFor(liveSession(), { staffChannelId: "staff" });
+  it("posts nothing when no logs channel is set", async () => {
+    const { publisher, channels, db } = publisherFor(liveSession(), {});
 
     await publisher.refresh("session-1");
 
-    expect(channels.has("logs")).toBe(false);
+    expect(channels.size).toBe(0);
     expect(db.discordMessage.create).not.toHaveBeenCalled();
-    expect(channels.get("staff")!.send).toHaveBeenCalled();
-  });
-});
-
-describe("staff chat announcement", () => {
-  it("announces the start with the mention outside the embed", async () => {
-    const { publisher, db, channels } = publisherFor(liveSession(), { logsChannelId: "logs", staffChannelId: "staff" });
-
-    await publisher.refresh("session-1");
-
-    const payload = channels.get("staff")!.send.mock.calls[0]![0] as {
-      content: string;
-      embeds: Array<{ toJSON(): { title?: string; description?: string } }>;
-    };
-    expect(payload.content).toBe("<@42>");
-    const embed = payload.embeds[0]!.toJSON();
-    expect(embed.title).toBe("🟢 Session started");
-    expect(embed.description).toContain("Tester");
-    expect(db.sessionAnnouncement.create).toHaveBeenCalled();
   });
 
-  it("leaves the announcement untouched while the shift is still running", async () => {
-    const session = liveSession({ state: "INACTIVE", announcement: { channelId: "staff", messageId: "announcement-1" } });
-    const { publisher, channels, editsTo } = publisherFor(session, { staffChannelId: "staff" });
+  it("is the only message a shift posts, when it starts and when it ends", async () => {
+    for (const session of [liveSession(), endedSession()]) {
+      const { publisher, channels } = publisherFor(session, { logsChannelId: "logs", staffChannelId: "staff" });
 
-    await publisher.refresh("session-1");
+      await publisher.refresh("session-1");
 
-    expect(channels.has("staff")).toBe(false);
-    expect(editsTo("announcement-1")).toBeUndefined();
+      expect([...channels.keys()]).toEqual(["logs"]);
+      expect(channels.get("logs")!.send).toHaveBeenCalledTimes(1);
+    }
   });
 
-  it("edits the same message when the shift ends", async () => {
-    const session = endedSession();
-    const { publisher, db, channels, editsTo } = publisherFor(session, { staffChannelId: "staff" });
-
-    await publisher.refresh("session-1");
-
-    const edit = editsTo("announcement-1");
-    expect(edit).toBeDefined();
-    const payload = edit!.mock.calls[0]![0] as { embeds: Array<{ toJSON(): { title?: string } }> };
-    expect(payload.embeds[0]!.toJSON().title).toBe("✅ Session ended");
-    // Editing in place must not post a second announcement or store a new one.
-    expect(channels.get("staff")!.send).not.toHaveBeenCalled();
-    expect(db.sessionAnnouncement.create).not.toHaveBeenCalled();
-  });
-
-  it("stops touching the announcement once the shift has been over for the retention window", async () => {
-    vi.setSystemTime(new Date("2026-01-01T02:05:01Z"));
-    const { publisher, channels, editsTo } = publisherFor(endedSession(), { staffChannelId: "staff" });
-
-    await publisher.refresh("session-1");
-
-    expect(editsTo("announcement-1")).toBeUndefined();
-    // The channel is never even reached, so nothing is edited or posted.
-    expect(channels.has("staff")).toBe(false);
-  });
-
-  it("does not repost an announcement the cleanup already took down", async () => {
-    vi.setSystemTime(new Date("2026-01-01T04:00:00Z"));
-    const session = endedSession({ announcement: null, discordMessage: { channelId: "logs", messageId: "log-1" } });
-    const { publisher, db, channels } = publisherFor(session, { logsChannelId: "logs", staffChannelId: "staff" });
-
-    await publisher.refresh("session-1");
-
-    expect(channels.has("staff")).toBe(false);
-    expect(db.sessionAnnouncement.create).not.toHaveBeenCalled();
-    // The permanent record in the logs channel is still kept up to date.
-    expect(channels.get("logs")!.messages.edit).toHaveBeenCalledWith("log-1", expect.anything());
-  });
-
-  it("still announces a shift that ends within the retention window", async () => {
-    vi.setSystemTime(new Date("2026-01-01T02:04:59Z"));
-    const { publisher, editsTo } = publisherFor(endedSession(), { staffChannelId: "staff" });
-
-    await publisher.refresh("session-1");
-
-    expect(editsTo("announcement-1")).toBeDefined();
-  });
-
-  it("removes both messages when a completed record is shorter than one minute", async () => {
+  it("comes down when a completed record is shorter than one minute", async () => {
     const briefEnd = new Date("2026-01-01T00:00:30Z");
-    const session = liveSession({
-      state: "ENDED",
+    const session = endedSession({
       endedAt: briefEnd,
       segments: [{ state: "ACTIVE", startedAt, endedAt: briefEnd }],
       discordMessage: { channelId: "logs", messageId: "log-1" },
-      announcement: { channelId: "staff", messageId: "announcement-1" },
     });
-    const { publisher, db, channels } = publisherFor(session, { logsChannelId: "logs", staffChannelId: "staff" });
+    const { publisher, db, channels } = publisherFor(session, { logsChannelId: "logs" });
 
     await publisher.refresh("session-1");
 
     expect(channels.get("logs")!.messages.delete).toHaveBeenCalledWith("log-1");
-    expect(channels.get("staff")!.messages.delete).toHaveBeenCalledWith("announcement-1");
     expect(db.discordMessage.deleteMany).toHaveBeenCalledWith({ where: { sessionId: "session-1" } });
-    expect(db.sessionAnnouncement.deleteMany).toHaveBeenCalledWith({ where: { sessionId: "session-1" } });
+  });
+
+  it("is reposted when the logs channel changes", async () => {
+    const session = liveSession({ discordMessage: { channelId: "old-logs", messageId: "log-1" } });
+    const { publisher, db } = publisherFor(session, { logsChannelId: "logs" });
+
+    await publisher.refresh("session-1");
+
+    const reference = { channelId: "logs", messageId: "logs-message" };
+    expect(db.discordMessage.upsert).toHaveBeenCalledWith({
+      where: { sessionId: "session-1" }, create: { sessionId: "session-1", ...reference }, update: reference,
+    });
+  });
+});
+
+/** Earlier versions also posted each shift in a staff chat channel. */
+describe("announcements an earlier version left up", () => {
+  const left = [{ id: "a1", channelId: "staff", messageId: "announcement-1" }];
+
+  it("are taken down, then forgotten", async () => {
+    const { publisher, db, channels } = publisherFor(liveSession(), { logsChannelId: "logs" });
+    db.sessionAnnouncement.findMany.mockResolvedValue(left);
+
+    expect(await publisher.removeLegacyAnnouncements()).toBe(1);
+
+    expect(channels.get("staff")!.messages.delete).toHaveBeenCalledWith("announcement-1");
+    expect(db.sessionAnnouncement.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ["a1"] } } });
+  });
+
+  it("keep their rows while the bot cannot reach Discord", async () => {
+    const { publisher, db } = publisherFor(liveSession(), { logsChannelId: "logs" }, [], false);
+    db.sessionAnnouncement.findMany.mockResolvedValue(left);
+
+    expect(await publisher.removeLegacyAnnouncements()).toBe(0);
+    expect(db.sessionAnnouncement.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("cost nothing once there are none", async () => {
+    const { publisher, db, channels } = publisherFor(liveSession(), { logsChannelId: "logs" });
+
+    expect(await publisher.removeLegacyAnnouncements()).toBe(0);
+    expect(channels.size).toBe(0);
+    expect(db.sessionAnnouncement.deleteMany).not.toHaveBeenCalled();
   });
 });
 
@@ -356,7 +327,7 @@ describe("concurrent refreshes of one session", () => {
  */
 describe("while the bot cannot reach Discord", () => {
   it("leaves every message alone and posts nothing", async () => {
-    const { publisher, db, channels } = publisherFor(liveSession(), { logsChannelId: "logs", staffChannelId: "staff" }, [], false);
+    const { publisher, db, channels } = publisherFor(liveSession(), { logsChannelId: "logs" }, [], false);
 
     await publisher.refreshMany(["session-1", "session-2"]);
 
@@ -379,7 +350,7 @@ describe("while the bot cannot reach Discord", () => {
 });
 
 describe("catching Discord up after startup", () => {
-  it("re-renders live sessions, open announcements, and only recently changed records", async () => {
+  it("re-renders live sessions and only recently changed records", async () => {
     const { publisher, db } = publisherFor(liveSession(), { logsChannelId: "logs" });
     db.session.findMany.mockResolvedValue([{ id: "session-1" }]);
     const now = new Date("2026-11-05T12:00:00Z");
@@ -391,7 +362,6 @@ describe("catching Discord up after startup", () => {
         deletedAt: null,
         OR: [
           { state: { not: "ENDED" } },
-          { announcement: { isNot: null } },
           { discordMessage: { isNot: null }, updatedAt: { gte: new Date("2026-10-29T12:00:00Z") } },
         ],
       },

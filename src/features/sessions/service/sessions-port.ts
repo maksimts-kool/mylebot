@@ -102,12 +102,6 @@ export function sessionsServerPort(deps: SessionsPortDeps): SessionsServerPort {
       orderBy: { startedAt: "asc" },
     }),
 
-    async sessionDetails(sessionId) {
-      const session = await db.session.findUnique({ where: { id: sessionId }, include: { identity: true, segments: true } });
-      if (!session || session.deletedAt) userError("Session not found");
-      return withCommands(session);
-    },
-
     async history(identityId) {
       const identity = await db.identity.findUnique({ where: { id: identityId } });
       if (!identity) return null;
@@ -289,7 +283,6 @@ export function sessionsServerPort(deps: SessionsPortDeps): SessionsServerPort {
     },
 
     setLogsChannel: async (channelId) => { await settings.setLogsChannel(channelId); },
-    setStaffChannel: async (channelId) => { await settings.setStaffChannel(channelId); },
     setTrackingEnabled: async (enabled) => { await settings.setTrackingEnabled(enabled); },
   };
 }

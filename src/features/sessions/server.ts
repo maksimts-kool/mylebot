@@ -66,6 +66,8 @@ export function createSessionsServer(ctx: ServerContext): ServerFeature {
     onBotReady: async () => {
       const restored = await publisher.restore();
       if (restored) log.info(`Brought ${plural(restored, "session")} up to date in Discord`);
+      const announcements = await publisher.removeLegacyAnnouncements();
+      if (announcements) log.info(`Took down ${plural(announcements, "shift announcement")} left by an earlier version`);
     },
     jobs: [
       {
@@ -83,25 +85,6 @@ export function createSessionsServer(ctx: ServerContext): ServerFeature {
         run: async () => {
           const live = await ctx.db.session.findMany({ where: { state: { not: "ENDED" }, deletedAt: null }, select: { id: true } });
           await publisher.refreshMany(live.map(({ id }) => id));
-        },
-      },
-      {
-        // The staff chat announcement is a notification, not a record: once a
-        // shift has been over for its retention window the message comes down,
-        // leaving the permanent copy in the logs channel. Messages are removed
-        // before the rows are, so a failed removal is retried rather than
-        // leaving a message nothing owns.
-        name: "announcement cleanup",
-        intervalMs: 60_000,
-        run: async () => {
-          const expired = await sessions.expiredAnnouncements();
-          if (!expired.length) return;
-          const removed = await publisher.removeMessages(expired.map(({ channelId, messageId }) => ({ channelId, messageId })));
-          // Discord was not reachable, so the removals were only queued. Keep
-          // the rows and take them down on a later pass.
-          if (!removed) return;
-          const forgotten = await sessions.forgetAnnouncements(expired.map(({ id }) => id));
-          return forgotten ? `took down ${plural(forgotten, "ended shift announcement")}` : undefined;
         },
       },
       {
