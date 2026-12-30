@@ -22,9 +22,8 @@ export function createPortalServer(ctx: ServerContext): ServerFeature {
         }
       },
       resolveRobloxUsername: async (discordId) => (await ctx.bloxlink.robloxForDiscord(discordId))?.username ?? null,
-      // Discord being away answers an empty list, as it always has.
       listVerifiedGuildMembers: () => discord.listVerifiedMembers().catch((error: unknown) => {
-        if (error instanceof LinkUnavailableError) return [];
+        if (error instanceof LinkUnavailableError) return null;
         throw error;
       }),
     }),

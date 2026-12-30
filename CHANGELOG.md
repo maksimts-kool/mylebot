@@ -8,6 +8,7 @@ All notable changes are recorded here.
 - Sessions are now kept for good instead of being deleted after a year, so badges and later features can use every year. Sessions under a minute are still dropped, and people who are no longer staff are deleted as described below. Session records in the logs channel also stay up instead of coming down after a year.
 - Discord now only shows the current calendar year. `/session view` lists this year's sessions, `/profile` shows **This year** instead of **Past 12 months**, `/leaderboard` never reaches back past January 1, and a session record's **Previous session** says `None in 2027` when there was none that year. Badges and badge hours still count every year.
 - Redesigned the DMs the store-owners portal sends. The portal can now add fields (store, version, reason) and an **Open in portal** button, and `POST /internal/notify` answers with the recipient's Discord name so the portal can log who each DM went to. Everything new is optional, so the current portal keeps working. Deploy this before the redesigned portal, or its DMs arrive without those details.
+- `GET /internal/verified-members` now answers `503` with `discord_not_ready` when Discord or the bot is unavailable. Before this it answered an empty list, which the portal could not tell from a server with no verified members, and a failed lookup kept that empty list for 5 minutes. Check that the portal handles the `503` before updating.
 
 ## 0.17.2 - 2026-12-14
 

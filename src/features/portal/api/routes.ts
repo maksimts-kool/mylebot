@@ -39,7 +39,8 @@ export interface VerifiedGuildMember {
   discordName: string;
   robloxUsername: string | null;
 }
-export type ListVerifiedGuildMembers = () => Promise<VerifiedGuildMember[]>;
+/** `null` when Discord could not be asked, which is not the same as having no members. */
+export type ListVerifiedGuildMembers = () => Promise<VerifiedGuildMember[] | null>;
 
 export type PortalRouteOptions = {
   config: Config;
@@ -103,12 +104,17 @@ export function portalRoutes({
 
     // Authenticated owner-picker data for the store-owners portal. The bot only
     // returns Bloxlink-verified members who currently belong to its own guild.
+    // An outage answers 503, so the site never mistakes it for an empty guild.
     app.get("/internal/verified-members", async (request, reply) => {
       if (!config.SITE_NOTIFY_SECRET) return reply.code(503).send({ error: "notify_disabled" });
       if (!secretMatches(request.headers.authorization, config.SITE_NOTIFY_SECRET)) {
         return reply.code(401).send({ error: "invalid_authentication" });
       }
       const members = await listVerifiedGuildMembers();
+      if (!members) {
+        describeRequest(request, { did: "could not list the verified members (discord_not_ready)" });
+        return reply.code(503).send({ error: "discord_not_ready" });
+      }
       describeRequest(request, { did: `listed ${members.length} verified ${members.length === 1 ? "member" : "members"}`, routine: true });
       return reply.code(200).send({ members });
     });

@@ -175,6 +175,7 @@ A change is complete when every affected layer moved together:
 
 - implementation and types;
 - focused regression tests;
+- [`CHANGELOG.md`](CHANGELOG.md), always: an entry under `## Unreleased` saying what changed for the people who use or run the bot, and anything they must do when updating. The release workflow moves these entries under the new version;
 - Prisma schema and migrations when persistence changes;
 - Roblox producer and backend validation when the wire contract changes;
 - Discord command definitions and deployment synchronization when command shapes change;
