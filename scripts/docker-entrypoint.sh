@@ -5,7 +5,8 @@
 set -e
 
 if [ "${APP_ROLE:-all}" != "bot" ]; then
-  npx prisma migrate deploy
+  # Called directly: npx adds a slower start and an npm update check.
+  node node_modules/prisma/build/index.js migrate deploy
 fi
 
 exec node dist/src/index.js

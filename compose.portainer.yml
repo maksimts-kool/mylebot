@@ -62,7 +62,11 @@ services:
     ports:
       - "${APP_BIND_IP:-127.0.0.1}:${APP_PORT:-3000}:3000"
     networks: [default, shared-db]
-    healthcheck: *healthcheck
+    healthcheck:
+      <<: *healthcheck
+      # The bot waits for this check, so look every second while starting
+      # instead of Docker's default of five.
+      start_interval: 1s
 
   # Holds the Discord gateway and nothing else. No database, no published
   # port: the two call each other on port 3001 over the stack's own network.

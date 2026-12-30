@@ -39,7 +39,11 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    healthcheck: *healthcheck
+    healthcheck:
+      <<: *healthcheck
+      # The bot waits for this check, so look every second while starting
+      # instead of Docker's default of five.
+      start_interval: 1s
 
   # Holds the Discord gateway and nothing else: slash commands, buttons, and the
   # messages the server asks it to post. No database connection and no
@@ -78,5 +82,7 @@ services:
       interval: 5s
       timeout: 5s
       retries: 12
+      start_period: 30s
+      start_interval: 1s
 volumes:
   postgres_data:

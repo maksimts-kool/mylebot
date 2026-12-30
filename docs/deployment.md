@@ -2,7 +2,7 @@
 
 ## Docker Compose
 
-Fill in `.env` as described in [Configuration](configuration.md), then:
+You need Docker Engine 25+ and Docker Compose 2.20.2+. Fill in `.env` as described in [Configuration](configuration.md), then:
 
 ```sh
 docker compose up --build -d
@@ -28,6 +28,10 @@ If `bot` is down, `server` keeps recording sessions, command runs and Taiga chan
 On a host that already runs a shared PostgreSQL, deploy [`compose.portainer.yml`](../compose.portainer.yml) as a Git stack from this repository, so a pull-and-redeploy follows `main`. Put the `.env` values in the stack environment.
 
 It has no bundled database: `server` connects to `shared-postgres` on the external `shared-db` network (override with `SHARED_DB_HOST` and `SHARED_DB_NETWORK`), and only `server` joins that network.
+
+## Build cache
+
+Updates are quick because Docker reuses the installed npm packages from its build cache until the dependencies change. `docker builder prune` and `docker system prune` empty that cache, and the next deployment then installs everything again.
 
 ## One process
 
