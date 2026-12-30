@@ -4,6 +4,10 @@ All notable changes are recorded here.
 
 ## Unreleased
 
+_Nothing yet._
+
+## 0.17.5 - 2026-12-30
+
 - Made container deployments faster. A release no longer reinstalls every npm package just because the version number changed, and the bot container starts as soon as `server` is up instead of waiting for a health check every five seconds. Only an update that changes dependencies still takes a full install. **The compose files now need Docker Engine 25 or newer** and Docker Compose 2.20.2 or newer. Portainer uses its own copy of Compose, so update an old Portainer too. Check `docker version` on the host before updating. The first deployment after updating rebuilds everything once.
 
 ## 0.17.4 - 2026-12-30
